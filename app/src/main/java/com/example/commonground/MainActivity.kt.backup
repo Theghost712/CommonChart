@@ -1,0 +1,110 @@
+package com.example.commonground
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextAlign
+import com.example.commonground.core.network.ApiClient
+import com.example.commonground.ui.theme.CommonGroundTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+class MainActivity : ComponentActivity() {
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        setContent {
+            CommonGroundTheme {
+                ServerConnectionScreen()
+            }
+        }
+    }
+}
+
+@Composable
+fun ServerConnectionScreen() {
+
+    var status by remember {
+        mutableStateOf("Connecting to CommonGround server...")
+    }
+
+    LaunchedEffect(Unit) {
+
+        try {
+
+            val response = withContext(Dispatchers.IO) {
+                ApiClient.service.getCsrfToken()
+            }
+
+            status = if (response.csrfToken.isNotBlank()) {
+                "Connected to CommonGround Server!"
+            } else {
+                "Server responded, but CSRF token is missing."
+            }
+
+        } catch (e: Exception) {
+
+            status = "Connection failed: ${
+                e.localizedMessage ?: "Unknown error"
+            }"
+        }
+    }
+
+    Scaffold { padding ->
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+
+            Text(
+                text = "CommonGround",
+                style = MaterialTheme.typography.headlineMedium
+            )
+
+            Spacer(modifier = Modifier.height(24.dp))
+
+            if (status == "Connecting to CommonGround server...") {
+
+               CircularProgressIndicator(
+                  modifier = Modifier.size(32.dp)
+               )
+
+            } else if (status.startsWith("Connected")) {
+
+               Text(
+                   text = "✓",
+                   style = MaterialTheme.typography.displayLarge,
+                   color = MaterialTheme.colorScheme.primary
+              )
+
+            } else {
+
+                 Text(
+                     text = "!",
+                     style = MaterialTheme.typography.displayLarge,
+                     color = MaterialTheme.colorScheme.error
+                 )
+            }
+
+            Spacer(modifier = Modifier.height(24.dp))
+
+            Text(
+                text = status,
+                style = MaterialTheme.typography.bodyLarge,
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}
