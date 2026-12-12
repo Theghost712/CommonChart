@@ -1,6 +1,5 @@
 package com.example.commonground.data.remote
 
-import com.example.commonground.data.remote.model.MessagePage
 import com.example.commonground.data.remote.model.MessageItem
 import com.example.commonground.data.remote.model.SendMessageRequest
 import retrofit2.http.Path
@@ -31,7 +30,7 @@ interface ApiService {
     @GET("api/v1/conversations/{conversationId}/messages/")
     suspend fun getMessages(
         @Path("conversationId") conversationId: Int
-    ): Response<MessagePage>
+    ): Response<List<MessageItem>>  // the backend returns a plain list (latest 100, oldest first)
 
     @POST("api/v1/conversations/{conversationId}/messages/")
     suspend fun sendMessage(
