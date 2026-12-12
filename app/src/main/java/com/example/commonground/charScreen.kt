@@ -60,7 +60,7 @@ fun ChatScreen(
             val response = ApiClient.service.getMessages(conversationId)
 
             if (response.isSuccessful) {
-                messages = response.body()?.results ?: emptyList()
+                messages = response.body() ?: emptyList()
             } else {
                 errorMessage = "Imeshindikana kupata ujumbe."
             }
