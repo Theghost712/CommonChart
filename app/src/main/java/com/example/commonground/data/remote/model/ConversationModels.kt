@@ -90,10 +90,132 @@ data class MessageItem(
     val senderDisplayName: String? = null,
     val body: String = "",
     val preview: String? = null,
+    /** "text", "photo", "voice", "video", "post" or "system". */
+    val kind: String = "text",
+    /** True when the text was end-to-end encrypted. [ciphertext] is then what the server holds. */
+    val encrypted: Boolean = false,
+    val ciphertext: String = "",
+    @SerializedName("key_epoch")
+    val keyEpoch: Int? = null,
+    @SerializedName("media_url")
+    val mediaUrl: String? = null,
+    @SerializedName("thumb_url")
+    val thumbUrl: String? = null,
+    @SerializedName("duration_ms")
+    val durationMs: Int? = null,
+    @SerializedName("is_deleted")
+    val isDeleted: Boolean = false,
+    /** Files: the name to show and save as. */
+    @SerializedName("file_name")
+    val fileName: String? = null,
+    /** Location messages. */
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    /** Event messages: the community event that was shared. */
+    @SerializedName("shared_event")
+    val sharedEvent: ChatEventSummary? = null,
+    /** Poll messages: the question, options and vote counts. */
+    val poll: ChatPoll? = null,
     @SerializedName("created_at")
     val createdAt: String? = null
 )
 
+data class ChatEventSummary(
+    val id: Int = 0,
+    val title: String = "",
+    @SerializedName("starts_at")
+    val startsAt: String = "",
+    val location: String = "",
+    val community: String = "",
+    val cancelled: Boolean = false
+)
+
+data class ChatPoll(
+    val id: Int = 0,
+    val question: String = "",
+    @SerializedName("allows_multiple")
+    val allowsMultiple: Boolean = false,
+    val options: List<ChatPollOption> = emptyList()
+)
+
+data class ChatPollOption(
+    val id: Int = 0,
+    val text: String = "",
+    val votes: Int = 0,
+    /** True when the signed-in user chose this option. */
+    val mine: Boolean = false
+)
+
+data class LocationRequest(
+    val latitude: Double,
+    val longitude: Double
+)
+
+data class ShareEventRequest(
+    @SerializedName("event_id")
+    val eventId: Int,
+    val caption: String = ""
+)
+
+data class CreatePollRequest(
+    val question: String,
+    val options: List<String>,
+    @SerializedName("allows_multiple")
+    val allowsMultiple: Boolean
+)
+
+data class PollVoteRequest(
+    @SerializedName("option_ids")
+    val optionIds: List<Int>
+)
+
+/** A community event as listed by /api/v1/events/. */
+data class EventItem(
+    val id: Int = 0,
+    val title: String = "",
+    @SerializedName("starts_at")
+    val startsAt: String = "",
+    val location: String = "",
+    @SerializedName("community_name")
+    val communityName: String = "",
+    val status: String = "scheduled"
+)
+
+data class EventPage(
+    val count: Int = 0,
+    val results: List<EventItem> = emptyList()
+)
+
 data class SendMessageRequest(
-    val body: String
+    val body: String,
+    val encrypted: Boolean = false,
+    val ciphertext: String = "",
+    @SerializedName("key_epoch")
+    val keyEpoch: Int? = null
+)
+
+data class WebSocketTicketResponse(
+    val ticket: String = ""
+)
+
+/**
+ * An event pushed over /ws/chat/{id}/.
+ * "message.created" carries [message]; "poll.updated" carries [messageId] and [poll].
+ */
+data class ChatSocketEvent(
+    val type: String = "",
+    val message: MessageItem? = null,
+    @SerializedName("message_id")
+    val messageId: Int? = null,
+    val poll: ChatPoll? = null
+)
+
+data class MarkReadResponse(
+    @SerializedName("marked_read")
+    val markedRead: Int =0,
+    @SerializedName("user_Id")
+    val userId: Int = 0,
+    val username: String = "",
+    @SerializedName("message_ids")
+    val messageIds: List<Int> = emptyList()
 )

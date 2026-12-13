@@ -3,6 +3,10 @@ package com.example.commonground
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import com.example.commonground.calls.CallHost
+import com.example.commonground.calls.CallManager
+import com.example.commonground.e2ee.E2ee
+import com.example.commonground.e2ee.E2eeRestoreDialog
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -13,6 +17,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -28,6 +33,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CallManager.init(applicationContext)
+        E2ee.init(applicationContext)
 
         setContent {
             CommonGroundTheme {
@@ -56,6 +63,28 @@ fun LoginScreen() {
     }
 
     val scope = rememberCoroutineScope()
+
+    // Ringing and calls work from any screen, so the call socket follows the sign-in state.
+    var needsKeyRestore by remember { mutableStateOf(false) }
+    LaunchedEffect(isAuthenticated) {
+        if (isAuthenticated) {
+            CallManager.connect()
+            // A new phone with an existing backup should restore it before it creates its own keys.
+            if (!E2ee.hasLocalIdentity() && E2ee.serverHasBackup()) {
+                needsKeyRestore = true
+            } else {
+                E2ee.registerDevice()
+            }
+        } else {
+            CallManager.disconnect()
+            needsKeyRestore = false
+        }
+    }
+    CallHost()
+    if (isAuthenticated && needsKeyRestore) {
+        E2eeRestoreDialog(onFinished = { needsKeyRestore = false })
+    }
+
     if (isAuthenticated) {
         val conversationId = selectedConversationId
 
@@ -165,6 +194,7 @@ fun LoginScreen() {
                             singleLine = true,
                             enabled = !isLoading,
                             keyboardOptions = KeyboardOptions(
+                                capitalization = KeyboardCapitalization.None,
                                 keyboardType = KeyboardType.Email
                             ),
                             shape = RoundedCornerShape(14.dp)
