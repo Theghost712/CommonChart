@@ -1,5 +1,9 @@
 package com.example.commonground.e2ee
 
+import com.example.commonground.R
+import com.example.commonground.i18n.Strings.t
+
+
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,7 +29,7 @@ import kotlinx.coroutines.launch
 
 /**
  * Shown on a new phone when the account has an encrypted key backup. The PIN opens it.
- * "Start new" skips the backup: old encrypted messages then can't be read on this phone.
+ * t(R.string.start_new) skips the backup: old encrypted messages then can't be read on this phone.
  */
 @Composable
 fun E2eeRestoreDialog(onFinished: () -> Unit) {
@@ -36,15 +40,15 @@ fun E2eeRestoreDialog(onFinished: () -> Unit) {
 
     AlertDialog(
         onDismissRequest = {},
-        title = { Text("Restore your encryption keys") },
+        title = { Text(t(R.string.restore_keys_title)) },
         text = {
             Column {
-                Text("Enter your backup PIN to open your encrypted messages on this phone. Without it, older encrypted messages can't be read here.")
+                Text(t(R.string.restore_keys_body))
                 Spacer(Modifier.height(12.dp))
                 OutlinedTextField(
                     value = pin,
                     onValueChange = { pin = it },
-                    label = { Text("Backup PIN") },
+                    label = { Text(t(R.string.backup_pin)) },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
@@ -65,13 +69,13 @@ fun E2eeRestoreDialog(onFinished: () -> Unit) {
                         error = ""
                         when (E2ee.restoreBackup(pin)) {
                             E2ee.RestoreResult.RESTORED, E2ee.RestoreResult.NO_BACKUP -> onFinished()
-                            E2ee.RestoreResult.WRONG_PIN -> error = "That PIN is wrong."
-                            E2ee.RestoreResult.FAILED -> error = "Couldn't restore right now. Check your connection and try again."
+                            E2ee.RestoreResult.WRONG_PIN -> error = t(R.string.pin_wrong)
+                            E2ee.RestoreResult.FAILED -> error = t(R.string.restore_failed)
                         }
                         busy = false
                     }
                 }
-            ) { Text(if (busy) "Restoring…" else "Restore") }
+            ) { Text(if (busy) t(R.string.restoring) else t(R.string.restore)) }
         },
         dismissButton = {
             TextButton(
@@ -82,7 +86,7 @@ fun E2eeRestoreDialog(onFinished: () -> Unit) {
                         onFinished()
                     }
                 }
-            ) { Text("Start new") }
+            ) { Text(t(R.string.start_new)) }
         }
     )
 }
@@ -98,15 +102,15 @@ fun E2eeBackupDialog(onDismiss: () -> Unit, onSaved: () -> Unit) {
 
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
-        title = { Text("Back up encryption keys") },
+        title = { Text(t(R.string.backup_keys_title)) },
         text = {
             Column {
-                Text("Your keys are sealed with this PIN before they leave the phone. The server can't read them, and we can't reset the PIN. If you forget it, the backup can't be opened.")
+                Text(t(R.string.backup_keys_body))
                 Spacer(Modifier.height(12.dp))
                 OutlinedTextField(
                     value = pin,
                     onValueChange = { pin = it },
-                    label = { Text("Backup PIN (at least ${E2ee.MIN_PIN_LENGTH} characters)") },
+                    label = { Text(t(R.string.backup_pin_min, E2ee.MIN_PIN_LENGTH)) },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
@@ -116,7 +120,7 @@ fun E2eeBackupDialog(onDismiss: () -> Unit, onSaved: () -> Unit) {
                 OutlinedTextField(
                     value = confirm,
                     onValueChange = { confirm = it },
-                    label = { Text("Confirm PIN") },
+                    label = { Text(t(R.string.confirm_pin)) },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
@@ -133,20 +137,20 @@ fun E2eeBackupDialog(onDismiss: () -> Unit, onSaved: () -> Unit) {
                 enabled = !busy && pin.length >= E2ee.MIN_PIN_LENGTH,
                 onClick = {
                     when {
-                        pin != confirm -> error = "The PINs don't match."
+                        pin != confirm -> error = t(R.string.pins_mismatch)
                         else -> scope.launch {
                             busy = true
                             error = ""
                             val saved = E2ee.createBackup(pin)
                             busy = false
-                            if (saved) onSaved() else error = "Couldn't save the backup. Check your connection and try again."
+                            if (saved) onSaved() else error = t(R.string.backup_failed)
                         }
                     }
                 }
-            ) { Text(if (busy) "Saving…" else "Save backup") }
+            ) { Text(if (busy) t(R.string.saving) else t(R.string.save_backup)) }
         },
         dismissButton = {
-            TextButton(enabled = !busy, onClick = onDismiss) { Text("Cancel") }
+            TextButton(enabled = !busy, onClick = onDismiss) { Text(t(R.string.cancel)) }
         }
     )
 }

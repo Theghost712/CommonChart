@@ -1,5 +1,9 @@
 package com.example.commonground.calls
 
+import com.example.commonground.R
+import com.example.commonground.i18n.Strings.t
+
+
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
@@ -334,15 +338,15 @@ object CallManager {
                 // Only the caller sends the offer, and only once the callee has accepted.
                 if (_state.value.phase == Phase.OUTGOING && isCaller(update)) {
                     _state.value = _state.value.copy(phase = Phase.CONNECTING)
-                    val pc = createPeer() ?: return finish("Could not start the call.")
+                    val pc = createPeer() ?: return finish(t(R.string.call_could_not_start))
                     sendOffer(pc, update.id)
                 }
             }
-            "declined" -> finish("Call declined")
-            "cancelled" -> finish("Call cancelled")
-            "missed" -> finish("No answer")
-            "ended" -> finish("Call ended")
-            "failed" -> finish("Call failed")
+            "declined" -> finish(t(R.string.call_declined))
+            "cancelled" -> finish(t(R.string.call_cancelled))
+            "missed" -> finish(t(R.string.call_no_answer))
+            "ended" -> finish(t(R.string.call_ended))
+            "failed" -> finish(t(R.string.call_failed))
         }
     }
 
@@ -381,7 +385,7 @@ object CallManager {
                 val body = response.body()
                 val call = body?.call
                 if (!response.isSuccessful || call == null) {
-                    toast(failureText(response, "Could not start the call."))
+                    toast(failureText(response, t(R.string.call_could_not_start)))
                     return@launch
                 }
                 iceServers = toWebRtcServers(body.iceServers)
@@ -391,7 +395,7 @@ object CallManager {
                 throw e
             } catch (e: Exception) {
                 Log.w(TAG, "start call failed", e)
-                toast(e.message ?: "Could not start the call.")
+                toast(e.message ?: t(R.string.call_could_not_start))
             }
         }
     }
@@ -403,7 +407,7 @@ object CallManager {
                 val response = api.acceptCall(call.id, AcceptCallRequest(deviceId()))
                 val body = response.body()
                 if (!response.isSuccessful || body == null) {
-                    toast(failureText(response, "Could not answer the call."))
+                    toast(failureText(response, t(R.string.call_could_not_answer)))
                     finish(null)
                     return@launch
                 }
@@ -411,12 +415,12 @@ object CallManager {
                 _state.value = _state.value.copy(call = body.call ?: call, phase = Phase.CONNECTING)
                 startLocalMedia(call.kind == "video")
                 // The caller sends the offer; createPeer() here makes the answer ready to go.
-                if (createPeer() == null) finish("Could not start the call.")
+                if (createPeer() == null) finish(t(R.string.call_could_not_start))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.w(TAG, "accept call failed", e)
-                toast(e.message ?: "Could not answer the call.")
+                toast(e.message ?: t(R.string.call_could_not_answer))
                 finish(null)
             }
         }

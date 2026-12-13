@@ -56,7 +56,7 @@ interface ApiService {
     ): Response<LoginResponse>
 
     @GET("api/v1/conversations/")
-    suspend fun getConversations(): Response<ConversationPage>
+    suspend fun getConversations(@Query("search") search: String? = null): Response<ConversationPage>
 
     @GET("api/v1/conversations/{conversationId}/messages/")
     suspend fun getMessages(
@@ -92,6 +92,16 @@ interface ApiService {
         @Path("conversationId") conversationId: Int,
         @Body request: SendMessageRequest
     ): Response<MessageItem>
+
+    /** Marks everything sent to this user in one chat as delivered (received on this device). */
+    @POST("api/v1/conversations/{conversationId}/mark-delivered/")
+    suspend fun markConversationDelivered(
+        @Path("conversationId") conversationId: Int
+    ): Response<Map<String, Any>>
+
+    /** Marks everything sent to this user, in all chats, as delivered. Called when the app is signed in. */
+    @POST("api/v1/conversations/mark-delivered/")
+    suspend fun markAllDelivered(): Response<Map<String, Any>>
 
     @POST("api/v1/conversations/{conversationId}/mark-read/")
     suspend fun markConversationRead(

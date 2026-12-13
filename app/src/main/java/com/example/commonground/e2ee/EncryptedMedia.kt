@@ -1,5 +1,9 @@
 package com.example.commonground.e2ee
 
+import com.example.commonground.R
+import com.example.commonground.i18n.Strings.t
+
+
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -126,7 +130,7 @@ fun EncryptedFileBubble(name: String, url: String?, keyB64: String, mime: String
                 }
             }
         ) {
-            Text("📎 ${name.ifBlank { "File" }}${if (busy) " …" else ""}")
+            Text("📎 ${name.ifBlank { t(R.string.file) }}${if (busy) " …" else ""}")
         }
     }
 }
@@ -220,7 +224,7 @@ fun EncryptedPhotoBubble(url: String?, keyB64: String) {
     if (image != null) {
         androidx.compose.foundation.Image(
             bitmap = image,
-            contentDescription = "Photo",
+            contentDescription = t(R.string.photo),
             contentScale = androidx.compose.ui.layout.ContentScale.Fit,
             modifier = androidx.compose.ui.Modifier
                 .widthIn(max = 240.dp)
@@ -242,7 +246,7 @@ fun EncryptedVoiceBubble(url: String?, keyB64: String, durationMs: Int?) {
     val context = LocalContext.current
     val path = rememberDecryptedFile(context, url, keyB64, "m4a")
     if (path == null) {
-        Text("Loading voice note…")
+        Text(t(R.string.loading_voice))
     } else {
         com.example.commonground.VoiceBubble(url = path, durationMs = durationMs)
     }

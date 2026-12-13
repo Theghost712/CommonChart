@@ -1,5 +1,9 @@
 package com.example.commonground
 
+import com.example.commonground.R
+import com.example.commonground.i18n.Strings.t
+
+
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -169,12 +173,12 @@ fun RoomStyleSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = "Room style",
+                text = t(R.string.room_style),
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold
             )
 
-            Text("Background colour", style = MaterialTheme.typography.titleSmall)
+            Text(t(R.string.background_colour), style = MaterialTheme.typography.titleSmall)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(RoomPalette) { swatch ->
                     val selected = style.backgroundColor == swatch.toArgb() && style.imageUri == null
@@ -204,13 +208,13 @@ fun RoomStyleSheet(
                 value = hexText,
                 onValueChange = { hexText = it },
                 modifier = Modifier.fillMaxWidth(),
-                label = { Text("Your own colour (#RRGGBB)") },
+                label = { Text(t(R.string.own_colour)) },
                 placeholder = { Text("#3A7BD5") },
                 singleLine = true,
                 isError = hexText.isNotBlank() && hexColor == null,
                 supportingText = {
                     if (hexText.isNotBlank() && hexColor == null) {
-                        Text("Use six hex digits, for example #3A7BD5")
+                        Text(t(R.string.hex_hint))
                     }
                 }
             )
@@ -222,24 +226,24 @@ fun RoomStyleSheet(
                 enabled = hexColor != null,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text("Use this colour")
+                Text(t(R.string.use_colour))
             }
 
             HorizontalDivider()
 
-            Text("Background image", style = MaterialTheme.typography.titleSmall)
+            Text(t(R.string.background_image), style = MaterialTheme.typography.titleSmall)
             Button(
                 onClick = { imagePicker.launch(arrayOf("image/*")) },
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text(if (style.imageUri == null) "Choose a photo" else "Choose a different photo")
+                Text(if (style.imageUri == null) t(R.string.choose_photo) else t(R.string.choose_other_photo))
             }
             if (style.imageUri != null) {
                 TextButton(
                     onClick = { onChange(style.copy(imageUri = null)) },
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Remove photo")
+                    Text(t(R.string.remove_photo))
                 }
             }
 
@@ -249,7 +253,7 @@ fun RoomStyleSheet(
                 onClick = { onChange(DEFAULT_ROOM_STYLE) },
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text("Reset to default")
+                Text(t(R.string.reset_default))
             }
         }
     }

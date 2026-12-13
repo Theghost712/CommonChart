@@ -105,6 +105,8 @@ data class MessageItem(
     val durationMs: Int? = null,
     @SerializedName("is_deleted")
     val isDeleted: Boolean = false,
+    /** The sender's tick: "sent" (one grey tick), "delivered" (two grey) or "read" (two blue). */
+    val status: String = "sent",
     /** Files: the name to show and save as. */
     @SerializedName("file_name")
     val fileName: String? = null,
@@ -212,7 +214,12 @@ data class ChatSocketEvent(
     val message: MessageItem? = null,
     @SerializedName("message_id")
     val messageId: Int? = null,
-    val poll: ChatPoll? = null
+    val poll: ChatPoll? = null,
+    /** "message.read" and "message.delivered": the messages affected. */
+    @SerializedName("message_ids")
+    val messageIds: List<Int> = emptyList(),
+    @SerializedName("user_id")
+    val userId: Int? = null
 )
 
 data class MarkReadResponse(
