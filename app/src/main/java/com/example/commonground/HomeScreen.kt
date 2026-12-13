@@ -416,6 +416,8 @@ fun HomeScreen(
                         }
                     }
                 }
+            } else if (selectedTab == "Profile") {
+                ProfileScreen(onLogout = onLogout)
             } else {
                 Box(
                     modifier = Modifier

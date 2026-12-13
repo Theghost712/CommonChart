@@ -1,0 +1,388 @@
+package com.example.commonground.e2ee
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import android.util.Log
+import com.example.commonground.core.network.ApiClient
+import com.example.commonground.data.remote.model.E2eeBackupUpload
+import com.example.commonground.data.remote.model.E2eeDeviceRequest
+import com.example.commonground.data.remote.model.E2eeKeyEnvelope
+import com.example.commonground.data.remote.model.E2eeKeyUpload
+import com.google.crypto.tink.subtle.Hkdf
+import com.google.crypto.tink.subtle.X25519
+import com.google.gson.Gson
+import com.google.gson.annotations.SerializedName
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.security.KeyStore
+import java.security.SecureRandom
+import java.util.UUID
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.Mac
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
+
+/**
+ * End-to-end encryption for chat text.
+ *
+ * - Each phone has an X25519 key pair. The private key never leaves the phone.
+ * - Each chat has a 256-bit chat key, versioned by an epoch number.
+ * - The chat key is wrapped for every member device: an ephemeral X25519 key agrees a secret with
+ *   the device's public key, HKDF turns that into a wrapping key, and AES-256-GCM seals the chat key.
+ * - Messages are sealed with the chat key using AES-256-GCM. The server only stores ciphertext.
+ * - Secrets on the phone are sealed with a non-exportable Android Keystore key.
+ * - The key backup is sealed with a key derived from the user's backup PIN (PBKDF2-HMAC-SHA256).
+ *
+ * Phase 1 covers text only. Media, polls, locations and shares are still sent without encryption.
+ */
+object E2ee {
+
+    private const val TAG = "E2ee"
+    private const val PREFS = "cg_e2ee"
+    private const val MASTER_ALIAS = "cg_e2ee_master_v1"
+    private const val WRAP_INFO = "commonground-e2ee-wrap-v1"
+    private const val IV_BYTES = 12
+    private const val TAG_BITS = 128
+    private const val KEY_BYTES = 32
+    private const val SALT_BYTES = 16
+    private const val PBKDF2_ITERATIONS = 600_000
+    const val MIN_PIN_LENGTH = 6
+
+    private val secureRandom = SecureRandom()
+    private val gson = Gson()
+
+    @Volatile
+    private var appContext: Context? = null
+
+    enum class RestoreResult { RESTORED, WRONG_PIN, NO_BACKUP, FAILED }
+
+    fun init(context: Context) {
+        appContext = context.applicationContext
+    }
+
+    private fun prefs() = (appContext ?: error("E2ee.init was not called"))
+        .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    // ------------------------------------------------------------------ local storage
+
+    private fun masterKey(): SecretKey {
+        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (keyStore.getEntry(MASTER_ALIAS, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        generator.init(
+            KeyGenParameterSpec.Builder(MASTER_ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build()
+        )
+        return generator.generateKey()
+    }
+
+    private fun sealLocal(plain: ByteArray): String {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, masterKey())
+        return b64(cipher.iv + cipher.doFinal(plain))
+    }
+
+    private fun openLocal(sealed: String): ByteArray {
+        val raw = unb64(sealed)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, masterKey(), GCMParameterSpec(TAG_BITS, raw.copyOfRange(0, IV_BYTES)))
+        return cipher.doFinal(raw.copyOfRange(IV_BYTES, raw.size))
+    }
+
+    /** This phone's device id, sent to the server with its public key. */
+    fun deviceId(): String {
+        prefs().getString("device_id", null)?.let { return it }
+        val created = "cg-" + UUID.randomUUID()
+        prefs().edit().putString("device_id", created).apply()
+        return created
+    }
+
+    fun hasLocalIdentity(): Boolean = prefs().contains("identity")
+
+    @Synchronized
+    private fun ensureIdentity(): ByteArray {
+        prefs().getString("identity", null)?.let { return openLocal(it) }
+        val privateKey = X25519.generatePrivateKey()
+        prefs().edit().putString("identity", sealLocal(privateKey)).apply()
+        return privateKey
+    }
+
+    private fun chatKeyName(conversationId: Int, epoch: Int) = "chat_${conversationId}_$epoch"
+
+    private fun latestLocalEpoch(conversationId: Int): Int = prefs().getInt("latest_$conversationId", 0)
+
+    private fun storeChatKey(conversationId: Int, epoch: Int, key: ByteArray) {
+        val index = prefs().getStringSet("chat_index", emptySet()).orEmpty().toMutableSet()
+        index.add("$conversationId:$epoch")
+        val editor = prefs().edit()
+            .putString(chatKeyName(conversationId, epoch), sealLocal(key))
+            .putStringSet("chat_index", index)
+        if (epoch > latestLocalEpoch(conversationId)) {
+            editor.putInt("latest_$conversationId", epoch)
+        }
+        editor.apply()
+    }
+
+    private fun loadChatKey(conversationId: Int, epoch: Int): ByteArray? =
+        prefs().getString(chatKeyName(conversationId, epoch), null)?.let { openLocal(it) }
+
+    // ------------------------------------------------------------------ devices
+
+    /** Registers (or refreshes) this phone's public key on the server. Safe to call on every login. */
+    suspend fun registerDevice(): Boolean {
+        return try {
+            val publicKey = X25519.publicFromPrivate(ensureIdentity())
+            val response = ApiClient.service.registerE2eeDevice(E2eeDeviceRequest(deviceId(), b64(publicKey)))
+            if (!response.isSuccessful) Log.w(TAG, "Device key not registered: HTTP ${response.code()}")
+            response.isSuccessful
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Device key registration failed", e)
+            false
+        }
+    }
+
+    // ------------------------------------------------------------------ chat keys
+
+    /** The newest chat key this phone holds, or null if it can't read or send in this chat yet. */
+    fun readyEpoch(conversationId: Int): Int? = latestLocalEpoch(conversationId).takeIf { it > 0 }
+
+    /**
+     * Makes sure this phone holds the chat's key and that every member device has a copy.
+     * The first device to open a chat with no key creates it. Returns the epoch to send with, or null.
+     */
+    suspend fun prepareChat(conversationId: Int): Int? {
+        return try {
+            registerDevice()
+            val state = ApiClient.service.getChatKeys(conversationId, deviceId()).body()
+                ?: return readyEpoch(conversationId)
+
+            val myPrivateKey = ensureIdentity()
+            for (envelope in state.envelopes) {
+                if (loadChatKey(conversationId, envelope.epoch) != null) continue
+                try {
+                    val key = unwrapChatKey(envelope.wrappedKey, myPrivateKey, conversationId, envelope.epoch)
+                    storeChatKey(conversationId, envelope.epoch, key)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Could not open chat key epoch ${envelope.epoch}", e)
+                }
+            }
+
+            if (latestLocalEpoch(conversationId) == 0 && state.latestEpoch == 0) {
+                storeChatKey(conversationId, 1, random(KEY_BYTES))
+            }
+            val epoch = latestLocalEpoch(conversationId)
+            if (epoch == 0) return null
+            distributeKey(conversationId, epoch, loadChatKey(conversationId, epoch) ?: return null)
+            epoch
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not prepare chat $conversationId", e)
+            readyEpoch(conversationId)
+        }
+    }
+
+    /** Wraps the chat key for every registered member device. The server ignores copies it already has. */
+    private suspend fun distributeKey(conversationId: Int, epoch: Int, chatKey: ByteArray) {
+        val devices = ApiClient.service.getConversationDevices(conversationId).body().orEmpty()
+        if (devices.isEmpty()) return
+        val envelopes = devices.map {
+            E2eeKeyEnvelope(
+                deviceId = it.id,
+                epoch = epoch,
+                wrappedKey = wrapChatKey(chatKey, unb64(it.publicKey), conversationId, epoch)
+            )
+        }
+        val response = ApiClient.service.uploadChatKeys(conversationId, E2eeKeyUpload(envelopes))
+        if (!response.isSuccessful) Log.w(TAG, "Chat key upload failed: HTTP ${response.code()}")
+    }
+
+    private fun wrapAad(conversationId: Int, epoch: Int) = "wrap|$conversationId|$epoch".toByteArray(Charsets.UTF_8)
+
+    private fun messageAad(conversationId: Int, epoch: Int) = "msg|$conversationId|$epoch".toByteArray(Charsets.UTF_8)
+
+    private fun wrappingKey(sharedSecret: ByteArray, ephemeralPublic: ByteArray, recipientPublic: ByteArray): ByteArray =
+        Hkdf.computeHkdf("HmacSha256", sharedSecret, ephemeralPublic + recipientPublic, WRAP_INFO.toByteArray(Charsets.UTF_8), KEY_BYTES)
+
+    /** Layout: ephemeral public key (32) || IV (12) || AES-GCM(chat key) (32 + 16 tag). */
+    private fun wrapChatKey(chatKey: ByteArray, recipientPublic: ByteArray, conversationId: Int, epoch: Int): String {
+        val ephemeralPrivate = X25519.generatePrivateKey()
+        val ephemeralPublic = X25519.publicFromPrivate(ephemeralPrivate)
+        val kek = wrappingKey(X25519.computeSharedSecret(ephemeralPrivate, recipientPublic), ephemeralPublic, recipientPublic)
+        val iv = random(IV_BYTES)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(kek, "AES"), GCMParameterSpec(TAG_BITS, iv))
+        cipher.updateAAD(wrapAad(conversationId, epoch))
+        return b64(ephemeralPublic + iv + cipher.doFinal(chatKey))
+    }
+
+    private fun unwrapChatKey(wrapped: String, myPrivateKey: ByteArray, conversationId: Int, epoch: Int): ByteArray {
+        val raw = unb64(wrapped)
+        require(raw.size >= KEY_BYTES + IV_BYTES + KEY_BYTES) { "Wrapped key is too short" }
+        val ephemeralPublic = raw.copyOfRange(0, KEY_BYTES)
+        val iv = raw.copyOfRange(KEY_BYTES, KEY_BYTES + IV_BYTES)
+        val sealed = raw.copyOfRange(KEY_BYTES + IV_BYTES, raw.size)
+        val myPublic = X25519.publicFromPrivate(myPrivateKey)
+        val kek = wrappingKey(X25519.computeSharedSecret(myPrivateKey, ephemeralPublic), ephemeralPublic, myPublic)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(kek, "AES"), GCMParameterSpec(TAG_BITS, iv))
+        cipher.updateAAD(wrapAad(conversationId, epoch))
+        return cipher.doFinal(sealed)
+    }
+
+    // ------------------------------------------------------------------ messages
+
+    /** Encrypts a text message with the chat key for [epoch]. Layout: IV (12) || AES-GCM ciphertext. */
+    fun encryptText(conversationId: Int, epoch: Int, plaintext: String): String {
+        val key = loadChatKey(conversationId, epoch) ?: error("No chat key for epoch $epoch")
+        val iv = random(IV_BYTES)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(TAG_BITS, iv))
+        cipher.updateAAD(messageAad(conversationId, epoch))
+        return b64(iv + cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8)))
+    }
+
+    /** Decrypts a message, or returns null if this phone doesn't hold the key or the message was altered. */
+    fun decryptText(conversationId: Int, epoch: Int, ciphertext: String): String? {
+        return try {
+            val key = loadChatKey(conversationId, epoch) ?: return null
+            val raw = unb64(ciphertext)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(TAG_BITS, raw.copyOfRange(0, IV_BYTES)))
+            cipher.updateAAD(messageAad(conversationId, epoch))
+            String(cipher.doFinal(raw.copyOfRange(IV_BYTES, raw.size)), Charsets.UTF_8)
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not decrypt a message in chat $conversationId", e)
+            null
+        }
+    }
+
+    // ------------------------------------------------------------------ key backup
+
+    private data class BackupKey(
+        @SerializedName("conversation_id") val conversationId: Int,
+        val epoch: Int,
+        val key: String
+    )
+
+    private data class BackupBundle(
+        val v: Int = 1,
+        @SerializedName("device_id") val deviceId: String = "",
+        val identity: String = "",
+        val keys: List<BackupKey> = emptyList()
+    )
+
+    /** Whether the server holds a key backup for this account. */
+    suspend fun serverHasBackup(): Boolean {
+        return try {
+            ApiClient.service.getKeyBackup().isSuccessful
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not check for a key backup", e)
+            false
+        }
+    }
+
+    /** Uploads the keys, sealed with a key derived from [pin]. The server cannot open the backup. */
+    suspend fun createBackup(pin: String): Boolean {
+        require(pin.length >= MIN_PIN_LENGTH) { "PIN must be at least $MIN_PIN_LENGTH characters" }
+        val bundle = BackupBundle(
+            deviceId = deviceId(),
+            identity = b64(ensureIdentity()),
+            keys = prefs().getStringSet("chat_index", emptySet()).orEmpty().mapNotNull { entry ->
+                val (conversation, epoch) = entry.split(":").let { it[0].toInt() to it[1].toInt() }
+                loadChatKey(conversation, epoch)?.let { BackupKey(conversation, epoch, b64(it)) }
+            }
+        )
+        val plain = gson.toJson(bundle).toByteArray(Charsets.UTF_8)
+        val (salt, blob) = withContext(Dispatchers.Default) {
+            val salt = random(SALT_BYTES)
+            val kek = pbkdf2(pin, salt, PBKDF2_ITERATIONS)
+            val iv = random(IV_BYTES)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(kek, "AES"), GCMParameterSpec(TAG_BITS, iv))
+            cipher.updateAAD("backup|v1".toByteArray(Charsets.UTF_8))
+            salt to b64(iv + cipher.doFinal(plain))
+        }
+        return try {
+            val response = ApiClient.service.putKeyBackup(E2eeBackupUpload(b64(salt), PBKDF2_ITERATIONS, blob))
+            response.isSuccessful
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Key backup upload failed", e)
+            false
+        }
+    }
+
+    /** Restores the identity and chat keys from the server backup. A wrong PIN is reported, not guessed around. */
+    suspend fun restoreBackup(pin: String): RestoreResult {
+        val backup = try {
+            ApiClient.service.getKeyBackup().body()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not fetch the key backup", e)
+            return RestoreResult.FAILED
+        } ?: return RestoreResult.NO_BACKUP
+
+        val bundle = withContext(Dispatchers.Default) {
+            try {
+                val raw = unb64(backup.blob)
+                val kek = pbkdf2(pin, unb64(backup.salt), backup.iterations)
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(kek, "AES"), GCMParameterSpec(TAG_BITS, raw.copyOfRange(0, IV_BYTES)))
+                cipher.updateAAD("backup|v1".toByteArray(Charsets.UTF_8))
+                gson.fromJson(String(cipher.doFinal(raw.copyOfRange(IV_BYTES, raw.size)), Charsets.UTF_8), BackupBundle::class.java)
+            } catch (e: javax.crypto.AEADBadTagException) {
+                null
+            } catch (e: Exception) {
+                Log.w(TAG, "Key backup could not be read", e)
+                null
+            }
+        } ?: return RestoreResult.WRONG_PIN
+
+        if (bundle.identity.isBlank() || bundle.deviceId.isBlank()) return RestoreResult.FAILED
+        prefs().edit()
+            .putString("device_id", bundle.deviceId)
+            .putString("identity", sealLocal(unb64(bundle.identity)))
+            .apply()
+        bundle.keys.forEach { storeChatKey(it.conversationId, it.epoch, unb64(it.key)) }
+        registerDevice()
+        return RestoreResult.RESTORED
+    }
+
+    /** PBKDF2-HMAC-SHA256 for one 32-byte block. */
+    private fun pbkdf2(pin: String, salt: ByteArray, iterations: Int): ByteArray {
+        val mac = Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(pin.toByteArray(Charsets.UTF_8), "HmacSHA256"))
+        mac.update(salt)
+        mac.update(byteArrayOf(0, 0, 0, 1))
+        var block = mac.doFinal()
+        val result = block.copyOf()
+        repeat(iterations - 1) {
+            block = mac.doFinal(block)
+            for (i in result.indices) result[i] = (result[i].toInt() xor block[i].toInt()).toByte()
+        }
+        return result
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    private fun random(size: Int) = ByteArray(size).also { secureRandom.nextBytes(it) }
+
+    private fun b64(bytes: ByteArray): String = Base64.encodeToString(bytes, Base64.NO_WRAP)
+
+    private fun unb64(text: String): ByteArray = Base64.decode(text, Base64.NO_WRAP)
+}
