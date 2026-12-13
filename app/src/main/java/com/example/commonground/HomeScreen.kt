@@ -1,5 +1,9 @@
 package com.example.commonground
 
+import com.example.commonground.R
+import com.example.commonground.i18n.Strings.t
+
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -19,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.commonground.core.network.ApiClient
 import com.example.commonground.data.remote.model.Conversation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private val Purple = Color(0xFF6554D9)
@@ -40,23 +45,23 @@ fun HomeScreen(
 
     val scope = rememberCoroutineScope()
 
-    suspend fun loadConversations() {
+    suspend fun loadConversations(query: String = "") {
         isLoading = true
         error = ""
 
         try {
-            val response = ApiClient.service.getConversations()
+            val response = ApiClient.service.getConversations(query.trim().ifEmpty { null })
 
             if (response.isSuccessful) {
                 conversations = response.body()?.results ?: emptyList()
             } else {
                 error = when (response.code()) {
-                    401 -> "Your session has expired. Please sign in again."
-                    else -> "Unable to load conversations. HTTP ${response.code()}"
+                    401 -> t(R.string.session_expired)
+                    else -> t(R.string.conversations_load_failed, response.code())
                 }
             }
         } catch (e: Exception) {
-            error = e.localizedMessage ?: "Unable to connect to server."
+            error = e.localizedMessage ?: t(R.string.server_unreachable)
         } finally {
             isLoading = false
         }
@@ -66,11 +71,14 @@ fun HomeScreen(
         loadConversations()
     }
 
+    // Search runs on the server across all chats, a short pause after typing stops.
+    LaunchedEffect(search) {
+        delay(300)
+        loadConversations(search)
+    }
+
     val filteredConversations = conversations.filter { conversation ->
-        val matchesSearch = conversation.displayTitle.contains(
-            search,
-            ignoreCase = true
-        )
+        val matchesSearch = matchesSearch(conversation, search)
 
         val matchesFilter = when (selectedFilter) {
             "Unread" -> conversation.unreadCount > 0
@@ -109,7 +117,7 @@ fun HomeScreen(
                         },
                         label = {
                             Text(
-                                name,
+                                tabLabel(name),
                                 fontSize = 10.sp,
                                 maxLines = 1
                             )
@@ -130,6 +138,7 @@ fun HomeScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .imePadding()
                 .background(PageBackground)
         ) {
 
@@ -151,7 +160,7 @@ fun HomeScreen(
                     )
 
                     Text(
-                        "Connect. Communicate. Belong.",
+                        t(R.string.connection_tagline),
                         fontSize = 11.sp,
                         color = MutedText
                     )
@@ -187,21 +196,21 @@ fun HomeScreen(
                     ) {
                         Column {
                             Text(
-                                if (selectedTab == "Chats") "Messages" else "Welcome back",
+                                if (selectedTab == "Chats") t(R.string.messages) else t(R.string.welcome_back_home),
                                 fontSize = 27.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = DarkText
                             )
 
                             Text(
-                                "Stay connected with your people.",
+                                t(R.string.stay_connected),
                                 fontSize = 13.sp,
                                 color = MutedText
                             )
                         }
 
                         TextButton(onClick = onLogout) {
-                            Text("Logout", color = Purple)
+                            Text(t(R.string.logout), color = Purple)
                         }
                     }
 
@@ -212,10 +221,17 @@ fun HomeScreen(
                         onValueChange = { search = it },
                         modifier = Modifier.fillMaxWidth(),
                         placeholder = {
-                            Text("Search conversations...")
+                            Text(t(R.string.search_conversations))
                         },
                         leadingIcon = {
                             Text("⌕", fontSize = 25.sp, color = MutedText)
+                        },
+                        trailingIcon = {
+                            if (search.isNotEmpty()) {
+                                TextButton(onClick = { search = "" }) {
+                                    Text("✕", color = MutedText)
+                                }
+                            }
                         },
                         singleLine = true,
                         shape = RoundedCornerShape(16.dp),
@@ -234,7 +250,7 @@ fun HomeScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            "Your connections",
+                            t(R.string.your_connections),
                             fontSize = 17.sp,
                             fontWeight = FontWeight.Bold,
                             color = DarkText
@@ -243,7 +259,7 @@ fun HomeScreen(
                         Spacer(Modifier.weight(1f))
 
                         Text(
-                            "Stories coming soon",
+                            t(R.string.stories_soon),
                             fontSize = 11.sp,
                             color = MutedText
                         )
@@ -273,12 +289,12 @@ fun HomeScreen(
 
                         Column {
                             Text(
-                                "Share your moment",
+                                t(R.string.share_moment),
                                 fontWeight = FontWeight.SemiBold,
                                 color = DarkText
                             )
                             Text(
-                                "Stories will appear here.",
+                                t(R.string.stories_here),
                                 fontSize = 12.sp,
                                 color = MutedText
                             )
@@ -291,7 +307,7 @@ fun HomeScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            "Recent chats",
+                            t(R.string.recent_chats),
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold,
                             color = DarkText
@@ -300,7 +316,7 @@ fun HomeScreen(
                         Spacer(Modifier.weight(1f))
 
                         Text(
-                            "${conversations.size} conversations",
+                            t(R.string.conversation_count, conversations.size),
                             fontSize = 11.sp,
                             color = MutedText
                         )
@@ -315,7 +331,7 @@ fun HomeScreen(
                             FilterChip(
                                 selected = selectedFilter == filter,
                                 onClick = { selectedFilter = filter },
-                                label = { Text(filter) },
+                                label = { Text(filterLabel(filter)) },
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = Purple,
                                     selectedLabelColor = Color.White
@@ -330,7 +346,7 @@ fun HomeScreen(
                                 scope.launch { loadConversations() }
                             }
                         ) {
-                            Text("Refresh", color = Purple)
+                            Text(t(R.string.refresh), color = Purple)
                         }
                     }
 
@@ -364,7 +380,7 @@ fun HomeScreen(
                                             scope.launch { loadConversations() }
                                         }
                                     ) {
-                                        Text("Try again")
+                                        Text(t(R.string.try_again_btn))
                                     }
                                 }
                             }
@@ -382,14 +398,14 @@ fun HomeScreen(
                                     Spacer(Modifier.height(10.dp))
                                     Text(
                                         if (conversations.isEmpty())
-                                            "No conversations yet"
+                                            t(R.string.no_conversations)
                                         else
-                                            "No matching conversations",
+                                            t(R.string.no_matching),
                                         fontWeight = FontWeight.Bold,
                                         color = DarkText
                                     )
                                     Text(
-                                        "Your conversations will appear here.",
+                                        t(R.string.convs_here),
                                         color = MutedText,
                                         fontSize = 12.sp
                                     )
@@ -429,25 +445,60 @@ fun HomeScreen(
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
-                            selectedTab,
+                            tabLabel(selectedTab),
                             fontSize = 25.sp,
                             fontWeight = FontWeight.Bold,
                             color = DarkText
                         )
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            "This section will be connected next.",
+                            t(R.string.section_soon),
                             color = MutedText
                         )
                         Spacer(Modifier.height(20.dp))
                         TextButton(onClick = onLogout) {
-                            Text("Sign out")
+                            Text(t(R.string.sign_out))
                         }
                     }
                 }
             }
         }
     }
+}
+
+/** Shown text for a tab. The id stays English because the code compares it. */
+private fun tabLabel(id: String): String = when (id) {
+    "Home" -> t(R.string.tab_home)
+    "Calls" -> t(R.string.tab_calls)
+    "Chats" -> t(R.string.tab_chats)
+    "Notifications" -> t(R.string.tab_notifications)
+    "Profile" -> t(R.string.tab_profile)
+    else -> id
+}
+
+/** Shown text for a conversation filter. The id stays English because the code compares it. */
+private fun filterLabel(id: String): String = when (id) {
+    "All" -> t(R.string.filter_all)
+    "Unread" -> t(R.string.filter_unread)
+    "Groups" -> t(R.string.filter_groups)
+    else -> id
+}
+
+/**
+ * Search matches the names the card shows: the other person's name and username for a direct chat,
+ * the group's title otherwise. Message text is not searched, because it is end-to-end encrypted.
+ */
+private fun matchesSearch(conversation: Conversation, query: String): Boolean {
+    val q = query.trim()
+    if (q.isEmpty()) return true
+    val other = conversation.otherUser
+    val names = listOfNotNull(
+        conversation.displayTitle,
+        conversation.title,
+        other?.displayName,
+        other?.username
+    )
+    return names.any { it.contains(q, ignoreCase = true) }
 }
 
 @Composable
@@ -459,14 +510,14 @@ private fun ConversationCard(
     val title = if (conversation.conversationType == "direct") {
         conversation.otherUser?.let {
             it.displayName.ifBlank { it.username }
-        } ?: conversation.displayTitle.ifBlank { "Conversation" }
+        } ?: conversation.displayTitle.ifBlank { t(R.string.conversation) }
     } else {
-        conversation.displayTitle.ifBlank { conversation.title ?: "Group" }
+        conversation.displayTitle.ifBlank { conversation.title ?: t(R.string.group) }
     }
 
     val message = conversation.lastMessage?.let {
         it.preview?.ifBlank { it.body } ?: it.body
-    } ?: "Start a conversation"
+    } ?: t(R.string.start_conversation)
 
     val initial = title.firstOrNull()?.uppercase() ?: "?"
 
@@ -558,13 +609,13 @@ private fun CallsSection(
     ) {
         Spacer(Modifier.height(22.dp))
         Text(
-            "Recent Calls & Contacts",
+            t(R.string.recent_calls),
             fontSize = 20.sp,
             fontWeight = FontWeight.Bold,
             color = DarkText
         )
         Text(
-            "Start an audio or video call with your contacts",
+            t(R.string.start_call_desc),
             fontSize = 12.sp,
             color = MutedText
         )
@@ -575,7 +626,7 @@ private fun CallsSection(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center
             ) {
-                Text("No contacts available for calling", color = MutedText)
+                Text(t(R.string.no_contacts_call), color = MutedText)
             }
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -613,7 +664,7 @@ private fun CallsSection(
                                     color = DarkText
                                 )
                                 Text(
-                                    "Tap to open chat & call",
+                                    t(R.string.tap_open_chat_call),
                                     fontSize = 12.sp,
                                     color = MutedText
                                 )
@@ -623,7 +674,7 @@ private fun CallsSection(
                                 shape = RoundedCornerShape(12.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = Purple)
                             ) {
-                                Text("Call", fontSize = 12.sp)
+                                Text(t(R.string.call), fontSize = 12.sp)
                             }
                         }
                     }

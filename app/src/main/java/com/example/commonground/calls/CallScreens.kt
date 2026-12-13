@@ -1,5 +1,9 @@
 package com.example.commonground.calls
 
+import com.example.commonground.R
+import com.example.commonground.i18n.Strings.t
+
+
 import android.Manifest
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -63,7 +67,7 @@ fun CallHost() {
         if (results.values.all { it }) {
             pending?.onGranted?.invoke()
         } else {
-            Toast.makeText(context, "Allow microphone and camera access to make calls.", Toast.LENGTH_LONG).show()
+            Toast.makeText(context, t(R.string.allow_mic_camera), Toast.LENGTH_LONG).show()
         }
     }
 
@@ -118,13 +122,13 @@ private fun IncomingContent(state: CallManager.CallState) {
         Text(state.peerName, color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(8.dp))
         Text(
-            if (state.video) "Incoming video call" else "Incoming voice call",
+            if (state.video) t(R.string.incoming_video_call) else t(R.string.incoming_voice_call),
             color = Color.White.copy(alpha = 0.7f)
         )
         Spacer(Modifier.height(48.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(48.dp)) {
-            CircleButton(label = "Decline", color = Color(0xFFD93025)) { CallManager.decline() }
-            CircleButton(label = "Accept", color = Color(0xFF1E8E3E)) { CallManager.requestAccept() }
+            CircleButton(label = t(R.string.decline), color = Color(0xFFD93025)) { CallManager.decline() }
+            CircleButton(label = t(R.string.accept), color = Color(0xFF1E8E3E)) { CallManager.requestAccept() }
         }
     }
 }
@@ -150,7 +154,7 @@ private fun RingingContent(state: CallManager.CallState) {
             color = Color.White.copy(alpha = 0.7f)
         )
         Spacer(Modifier.height(48.dp))
-        CircleButton(label = "End", color = Color(0xFFD93025)) { CallManager.hangUp() }
+        CircleButton(label = t(R.string.end), color = Color(0xFFD93025)) { CallManager.hangUp() }
     }
 }
 
@@ -203,17 +207,17 @@ private fun InCallContent(state: CallManager.CallState) {
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            SmallControl(if (state.muted) "Unmute" else "Mute", active = state.muted) { CallManager.toggleMute() }
-            SmallControl(if (state.speakerOn) "Earpiece" else "Speaker", active = state.speakerOn) {
+            SmallControl(if (state.muted) t(R.string.unmute) else t(R.string.mute), active = state.muted) { CallManager.toggleMute() }
+            SmallControl(if (state.speakerOn) t(R.string.earpiece) else t(R.string.speaker), active = state.speakerOn) {
                 CallManager.toggleSpeaker()
             }
             if (state.video) {
-                SmallControl(if (state.cameraOn) "Camera off" else "Camera on", active = !state.cameraOn) {
+                SmallControl(if (state.cameraOn) t(R.string.camera_off) else t(R.string.camera_on), active = !state.cameraOn) {
                     CallManager.toggleCamera()
                 }
-                SmallControl("Flip", active = false) { CallManager.flipCamera() }
+                SmallControl(t(R.string.flip), active = false) { CallManager.flipCamera() }
             }
-            CircleButton(label = "End", color = Color(0xFFD93025)) { CallManager.hangUp() }
+            CircleButton(label = t(R.string.end), color = Color(0xFFD93025)) { CallManager.hangUp() }
         }
     }
 }

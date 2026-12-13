@@ -193,6 +193,27 @@ object E2ee {
         }
     }
 
+    /**
+     * Starts a new key for this chat, for when no device holding the current key can be reached.
+     * Messages sent before this stay readable only where the old key is. Returns the new epoch, or null.
+     */
+    suspend fun startNewChatKey(conversationId: Int): Int? {
+        return try {
+            registerDevice()
+            val state = ApiClient.service.getChatKeys(conversationId, deviceId()).body() ?: return null
+            val epoch = maxOf(state.latestEpoch, latestLocalEpoch(conversationId)) + 1
+            val key = random(KEY_BYTES)
+            storeChatKey(conversationId, epoch, key)
+            distributeKey(conversationId, epoch, key)
+            epoch
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not start a new chat key for $conversationId", e)
+            null
+        }
+    }
+
     /** Wraps the chat key for every registered member device. The server ignores copies it already has. */
     private suspend fun distributeKey(conversationId: Int, epoch: Int, chatKey: ByteArray) {
         val devices = ApiClient.service.getConversationDevices(conversationId).body().orEmpty()

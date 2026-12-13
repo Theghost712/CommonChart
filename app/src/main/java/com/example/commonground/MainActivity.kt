@@ -1,7 +1,15 @@
 package com.example.commonground
 
+import com.example.commonground.R
+import com.example.commonground.i18n.Strings.t
+
+
+import android.app.Activity
+import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.platform.LocalContext
+import com.example.commonground.i18n.Strings
 import androidx.activity.compose.setContent
 import com.example.commonground.calls.CallHost
 import com.example.commonground.calls.CallManager
@@ -27,9 +35,20 @@ import com.example.commonground.core.network.ApiClient
 import com.example.commonground.data.auth.SessionManager
 import com.example.commonground.data.remote.model.LoginRequest
 import com.example.commonground.ui.theme.CommonGroundTheme
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+private const val DELIVERY_CHECK_MS = 30_000L
+
 class MainActivity : ComponentActivity() {
+
+    override fun attachBaseContext(newBase: Context) {
+        // Every screen takes its text from the language saved for this user.
+        val wrapped = Strings.wrap(newBase)
+        Strings.init(wrapped)
+        super.attachBaseContext(wrapped)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -63,11 +82,35 @@ fun LoginScreen() {
     }
 
     val scope = rememberCoroutineScope()
+    val activity = LocalContext.current as? Activity
+
+    // Tells the server this phone has received messages, so senders see two grey ticks,
+    // including for messages sent while this user was offline. Runs while signed in.
+    LaunchedEffect(isAuthenticated) {
+        while (isAuthenticated) {
+            try {
+                ApiClient.service.markAllDelivered()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Try again on the next round.
+            }
+            delay(DELIVERY_CHECK_MS)
+        }
+    }
 
     // Ringing and calls work from any screen, so the call socket follows the sign-in state.
     var needsKeyRestore by remember { mutableStateOf(false) }
     LaunchedEffect(isAuthenticated) {
         if (isAuthenticated) {
+            // Apply the language chosen on the profile, including on a new phone after sign-in.
+            runCatching { ApiClient.service.getProfile().body() }.getOrNull()?.let { profile ->
+                val chosen = profile.preferredLanguage
+                if (activity != null && chosen in Strings.SUPPORTED && chosen != Strings.current(activity)) {
+                    Strings.save(activity, chosen)
+                    activity.recreate()
+                }
+            }
             CallManager.connect()
             // A new phone with an existing backup should restore it before it creates its own keys.
             if (!E2ee.hasLocalIdentity() && E2ee.serverHasBackup()) {
@@ -104,7 +147,7 @@ fun LoginScreen() {
                     isAuthenticated = false
                     selectedConversationId = null
                     password = ""
-                    message = "You have signed out."
+                    message = t(R.string.signed_out)
                 },
                 onOpenConversation = {id, name ->
                     selectedConversationId = id
@@ -139,7 +182,7 @@ fun LoginScreen() {
             Spacer(modifier = Modifier.height(8.dp))
 
             Text(
-                text = "Connect. Communicate. Belong.",
+                text = t(R.string.connection_tagline),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -160,9 +203,9 @@ fun LoginScreen() {
 
                     Text(
                         text = if (isAuthenticated) {
-                            "Welcome back!"
+                            t(R.string.welcome_back)
                         } else {
-                            "Sign in"
+                            t(R.string.sign_in)
                         },
                         style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.Bold
@@ -172,9 +215,9 @@ fun LoginScreen() {
 
                     Text(
                         text = if (isAuthenticated) {
-                            "You are connected to CommonGround."
+                            t(R.string.connected_msg)
                         } else {
-                            "Sign in to continue to your community."
+                            t(R.string.sign_in_subtitle)
                         },
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -190,7 +233,7 @@ fun LoginScreen() {
                                 message = ""
                             },
                             modifier = Modifier.fillMaxWidth(),
-                            label = { Text("Username or email") },
+                            label = { Text(t(R.string.username_or_email)) },
                             singleLine = true,
                             enabled = !isLoading,
                             keyboardOptions = KeyboardOptions(
@@ -209,7 +252,7 @@ fun LoginScreen() {
                                 message = ""
                             },
                             modifier = Modifier.fillMaxWidth(),
-                            label = { Text("Password") },
+                            label = { Text(t(R.string.password)) },
                             singleLine = true,
                             enabled = !isLoading,
                             visualTransformation = if (showPassword) {
@@ -224,7 +267,7 @@ fun LoginScreen() {
                                     }
                                 ) {
                                     Text(
-                                        if (showPassword) "Hide" else "Show"
+                                        if (showPassword) t(R.string.hide) else t(R.string.show)
                                     )
                                 }
                             },
@@ -262,7 +305,7 @@ fun LoginScreen() {
                                             response.isSuccessful &&
                                                 result?.twoFactorRequired == true -> {
                                                 message =
-                                                    "Two-factor authentication is required. We will add the verification screen next."
+                                                    t(R.string.two_factor_required)
                                             }
 
                                             response.isSuccessful &&
@@ -274,13 +317,13 @@ fun LoginScreen() {
                                                 )
 
                                                 isAuthenticated = true
-                                                message = "Login successful."
+                                                message = t(R.string.login_success)
                                             }
 
                                             else -> {
                                                 message =
                                                     result?.detail
-                                                        ?: "Login failed. HTTP ${response.code()}"
+                                                        ?: t(R.string.login_failed, response.code())
                                             }
                                         }
 
@@ -288,7 +331,7 @@ fun LoginScreen() {
                                         message =
                                             "Connection error: ${
                                                 e.localizedMessage
-                                                    ?: "Please try again."
+                                                    ?: t(R.string.try_again)
                                             }"
                                     } finally {
                                         isLoading = false
@@ -311,10 +354,10 @@ fun LoginScreen() {
                                     color = MaterialTheme.colorScheme.onPrimary
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
-                                Text("Signing in...")
+                                Text(t(R.string.signing_in))
                             } else {
                                 Text(
-                                    text = "Sign In",
+                                    text = t(R.string.sign_in_button),
                                     fontSize = 16.sp,
                                     fontWeight = FontWeight.SemiBold
                                 )
@@ -329,7 +372,7 @@ fun LoginScreen() {
                         Text(
                             text = message,
                             color = if (
-                                message.contains("successful", true)
+                                message == t(R.string.login_success)
                             ) {
                                 MaterialTheme.colorScheme.primary
                             } else {
@@ -348,11 +391,11 @@ fun LoginScreen() {
                                 SessionManager.clearSession()
                                 isAuthenticated = false
                                 password = ""
-                                message = "You have signed out."
+                                message = t(R.string.signed_out)
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("Sign Out")
+                            Text(t(R.string.sign_out_button))
                         }
                     }
                 }
@@ -361,7 +404,7 @@ fun LoginScreen() {
             Spacer(modifier = Modifier.height(28.dp))
 
             Text(
-                text = "A place where everyone belongs.",
+                text = t(R.string.tagline_footer),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

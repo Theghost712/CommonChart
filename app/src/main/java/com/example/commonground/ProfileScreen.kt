@@ -1,7 +1,14 @@
 package com.example.commonground
 
+import com.example.commonground.R
+import com.example.commonground.i18n.Strings.t
+
+
+import android.app.Activity
 import android.util.Log
 import androidx.activity.compose.BackHandler
+import androidx.compose.ui.platform.LocalContext
+import com.example.commonground.i18n.Strings
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -75,12 +82,11 @@ private val PageColor = Color(0xFFF7F7FB)
 private val MutedColor = Color(0xFF85859A)
 private val DangerColor = Color(0xFFD93025)
 
+// Only fully translated languages are offered, so the whole app is always in one language.
+// Names are shown in their own language, so they don't change with the app language.
 private val SETTINGS_LANGUAGES = listOf(
-    "en" to "English",
-    "sw" to "Kiswahili",
-    "fr" to "Français",
-    "es" to "Español",
-    "ar" to "العربية"
+    "en" to t(R.string.language_english),
+    "sw" to t(R.string.language_kiswahili)
 )
 
 private val settingsGson = Gson()
@@ -114,12 +120,12 @@ fun ProfileScreen(onLogout: () -> Unit) {
             if (response.isSuccessful && body != null) {
                 profile = body
             } else {
-                loadError = "Could not load your settings. HTTP ${response.code()}"
+                loadError = t(R.string.could_not_load_settings, response.code())
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            loadError = e.message ?: "Connection error"
+            loadError = e.message ?: t(R.string.connection_error)
         }
         // The other sections are optional: if they fail, their pages say so.
         try {
@@ -155,7 +161,7 @@ fun ProfileScreen(onLogout: () -> Unit) {
         ) {
             Text(loadError, color = MaterialTheme.colorScheme.error)
             Spacer(Modifier.height(12.dp))
-            Button(onClick = { loadAttempt++ }) { Text("Retry") }
+            Button(onClick = { loadAttempt++ }) { Text(t(R.string.retry)) }
         }
 
         else -> when (page) {
@@ -174,7 +180,7 @@ fun ProfileScreen(onLogout: () -> Unit) {
                 onBack = { page = SettingsPage.ROOT },
                 onSaved = { updated ->
                     profile = updated
-                    notice = "Profile saved."
+                    notice = t(R.string.profile_saved)
                     page = SettingsPage.ROOT
                 }
             )
@@ -219,7 +225,7 @@ private fun SettingsRoot(
             .verticalScroll(rememberScrollState())
     ) {
         Text(
-            "Settings",
+            t(R.string.settings),
             fontSize = 24.sp,
             fontWeight = FontWeight.Bold,
             modifier = Modifier
@@ -262,22 +268,22 @@ private fun SettingsRoot(
 
         Spacer(Modifier.height(10.dp))
         SettingsGroup {
-            SettingsRow("🔑", "Account", "Username, email, password, two-step verification") {
+            SettingsRow("🔑", t(R.string.account), t(R.string.account_desc)) {
                 onOpen(SettingsPage.ACCOUNT)
             }
             HorizontalDivider(modifier = Modifier.padding(start = 56.dp))
-            SettingsRow("🔒", "Privacy", "Private profile, contacts") {
+            SettingsRow("🔒", t(R.string.privacy), t(R.string.privacy_desc)) {
                 onOpen(SettingsPage.PRIVACY)
             }
             HorizontalDivider(modifier = Modifier.padding(start = 56.dp))
-            SettingsRow("🔔", "Notifications", "Messages, sounds, pop-ups, email digest") {
+            SettingsRow("🔔", t(R.string.notifications), t(R.string.notifications_desc)) {
                 onOpen(SettingsPage.NOTIFICATIONS)
             }
         }
 
         Spacer(Modifier.height(10.dp))
         SettingsGroup {
-            SettingsRow("⏻", "Sign out", "", danger = true, onClick = onSignOut)
+            SettingsRow("⏻", t(R.string.sign_out), "", danger = true, onClick = onSignOut)
         }
         Spacer(Modifier.height(24.dp))
     }
@@ -322,6 +328,7 @@ private fun SettingsEditProfilePage(
     onSaved: (UserProfile) -> Unit
 ) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     var firstName by remember(p) { mutableStateOf(p.firstName) }
     var lastName by remember(p) { mutableStateOf(p.lastName) }
     var bio by remember(p) { mutableStateOf(p.bio) }
@@ -334,12 +341,12 @@ private fun SettingsEditProfilePage(
     var error by remember { mutableStateOf("") }
 
     fun validationError(): String? = when {
-        bio.length > BIO_MAX -> "Bio can be at most $BIO_MAX characters."
-        interests.length > INTERESTS_MAX -> "Interests can be at most $INTERESTS_MAX characters."
+        bio.length > BIO_MAX -> t(R.string.bio_too_long, BIO_MAX)
+        interests.length > INTERESTS_MAX -> t(R.string.interests_too_long, INTERESTS_MAX)
         website.isNotBlank() && !website.trim().startsWith("http") ->
-            "Website must start with http:// or https://"
+            t(R.string.website_scheme)
         avatarUrl.isNotBlank() && !avatarUrl.trim().startsWith("http") ->
-            "Photo link must start with http:// or https://"
+            t(R.string.photo_link_scheme)
         else -> null
     }
 
@@ -369,20 +376,25 @@ private fun SettingsEditProfilePage(
                 val body = response.body()
                 if (response.isSuccessful && body != null) {
                     onSaved(body)
+                    // Apply the chosen language straight away, on this screen and every other.
+                    if (language != Strings.current(context)) {
+                        Strings.save(context, language)
+                        (context as? Activity)?.recreate()
+                    }
                 } else {
-                    error = "Could not save: ${settingsFirstError(response)}"
+                    error = t(R.string.could_not_save, settingsFirstError(response))
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = e.message ?: "Connection error"
+                error = e.message ?: t(R.string.connection_error)
             } finally {
                 saving = false
             }
         }
     }
 
-    SettingsSubPage(title = "Edit profile", onBack = onBack) {
+    SettingsSubPage(title = t(R.string.edit_profile), onBack = onBack) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.Center
@@ -391,14 +403,14 @@ private fun SettingsEditProfilePage(
         }
         SettingsGroup {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                SettingsField("First name", firstName) { firstName = it }
-                SettingsField("Last name", lastName) { lastName = it }
-                SettingsField("About (${bio.length}/$BIO_MAX)", bio, singleLine = false) { bio = it }
-                SettingsField("Country", country) { country = it }
-                SettingsField("Interests, comma separated", interests) { interests = it }
-                SettingsField("Website", website, keyboard = KeyboardType.Uri) { website = it }
-                SettingsField("Photo link (https://…)", avatarUrl, keyboard = KeyboardType.Uri) { avatarUrl = it }
-                Text("Language", fontWeight = FontWeight.SemiBold)
+                SettingsField(t(R.string.first_name), firstName) { firstName = it }
+                SettingsField(t(R.string.last_name), lastName) { lastName = it }
+                SettingsField(t(R.string.about_count, bio.length, BIO_MAX), bio, singleLine = false) { bio = it }
+                SettingsField(t(R.string.country), country) { country = it }
+                SettingsField(t(R.string.interests), interests) { interests = it }
+                SettingsField(t(R.string.website), website, keyboard = KeyboardType.Uri) { website = it }
+                SettingsField(t(R.string.photo_link), avatarUrl, keyboard = KeyboardType.Uri) { avatarUrl = it }
+                Text(t(R.string.language), fontWeight = FontWeight.SemiBold)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     SETTINGS_LANGUAGES.forEach { (code, label) ->
                         FilterChip(
@@ -418,7 +430,7 @@ private fun SettingsEditProfilePage(
             enabled = !saving,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text(if (saving) "Saving…" else "Save")
+            Text(if (saving) t(R.string.saving) else t(R.string.save))
         }
     }
 }
@@ -445,31 +457,31 @@ private fun SettingsPrivacyPage(
                 if (response.isSuccessful && body != null) {
                     onChanged(body)
                 } else {
-                    error = "Could not save: ${settingsFirstError(response)}"
+                    error = t(R.string.could_not_save, settingsFirstError(response))
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = e.message ?: "Connection error"
+                error = e.message ?: t(R.string.connection_error)
             } finally {
                 busy = false
             }
         }
     }
 
-    SettingsSubPage(title = "Privacy", onBack = onBack) {
+    SettingsSubPage(title = t(R.string.privacy), onBack = onBack) {
         SettingsGroup {
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                 SettingsToggle(
-                    title = "Private profile",
-                    subtitle = "Only people you connect with can see your profile.",
+                    title = t(R.string.private_profile),
+                    subtitle = t(R.string.private_profile_desc),
                     checked = p.isPrivate,
                     enabled = !busy
                 ) { on -> change(p.toProfileUpdate().copy(isPrivate = on)) }
                 HorizontalDivider()
                 SettingsToggle(
-                    title = "Let contacts find me",
-                    subtitle = "People who have you in their phone contacts can find your account.",
+                    title = t(R.string.let_contacts_find),
+                    subtitle = t(R.string.let_contacts_find_desc),
                     checked = p.discoverableByContacts,
                     enabled = !busy
                 ) { on -> change(p.toProfileUpdate().copy(discoverableByContacts = on)) }
@@ -501,22 +513,22 @@ private fun SettingsNotificationsPage(
                 if (response.isSuccessful && body != null) {
                     onChanged(body)
                 } else {
-                    error = "Could not save: HTTP ${response.code()}"
+                    error = t(R.string.could_not_save, t(R.string.http_error, response.code()))
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = e.message ?: "Connection error"
+                error = e.message ?: t(R.string.connection_error)
             } finally {
                 busy = false
             }
         }
     }
 
-    SettingsSubPage(title = "Notifications", onBack = onBack) {
+    SettingsSubPage(title = t(R.string.notifications), onBack = onBack) {
         if (prefs == null) {
             Text(
-                "Notification settings couldn't be loaded. Go back and try again later.",
+                t(R.string.notif_load_failed),
                 color = MutedColor
             )
             return@SettingsSubPage
@@ -525,27 +537,27 @@ private fun SettingsNotificationsPage(
         SettingsGroup {
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                 Text("Alerts", color = MutedColor, fontSize = 13.sp, modifier = Modifier.padding(vertical = 6.dp))
-                SettingsToggle("Messages", "New chat messages", prefs.messagesEnabled, !busy) {
+                SettingsToggle(t(R.string.messages), t(R.string.notif_messages_desc), prefs.messagesEnabled, !busy) {
                     change(prefs.copy(messagesEnabled = it))
                 }
                 HorizontalDivider()
-                SettingsToggle("Community discussions", "New posts and replies", prefs.discussionsEnabled, !busy) {
+                SettingsToggle(t(R.string.notif_discussions), t(R.string.notif_discussions_desc), prefs.discussionsEnabled, !busy) {
                     change(prefs.copy(discussionsEnabled = it))
                 }
                 HorizontalDivider()
-                SettingsToggle("Communities", "Community activity", prefs.communitiesEnabled, !busy) {
+                SettingsToggle(t(R.string.notif_communities), t(R.string.notif_communities_desc), prefs.communitiesEnabled, !busy) {
                     change(prefs.copy(communitiesEnabled = it))
                 }
                 HorizontalDivider()
-                SettingsToggle("Mentions", "When someone mentions you", prefs.mentionsEnabled, !busy) {
+                SettingsToggle(t(R.string.notif_mentions), t(R.string.notif_mentions_desc), prefs.mentionsEnabled, !busy) {
                     change(prefs.copy(mentionsEnabled = it))
                 }
                 HorizontalDivider()
-                SettingsToggle("Social activity", "Connections and follows", prefs.socialEnabled, !busy) {
+                SettingsToggle(t(R.string.notif_social), t(R.string.notif_social_desc), prefs.socialEnabled, !busy) {
                     change(prefs.copy(socialEnabled = it))
                 }
                 HorizontalDivider()
-                SettingsToggle("System updates", "Account and security notices", prefs.systemEnabled, !busy) {
+                SettingsToggle(t(R.string.notif_system), t(R.string.notif_system_desc), prefs.systemEnabled, !busy) {
                     change(prefs.copy(systemEnabled = it))
                 }
             }
@@ -553,12 +565,12 @@ private fun SettingsNotificationsPage(
 
         SettingsGroup {
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                Text("On this device", color = MutedColor, fontSize = 13.sp, modifier = Modifier.padding(vertical = 6.dp))
-                SettingsToggle("Sounds", "A short chime for new alerts", prefs.soundEnabled, !busy) {
+                Text(t(R.string.on_this_device), color = MutedColor, fontSize = 13.sp, modifier = Modifier.padding(vertical = 6.dp))
+                SettingsToggle(t(R.string.notif_sounds), t(R.string.notif_sounds_desc), prefs.soundEnabled, !busy) {
                     change(prefs.copy(soundEnabled = it))
                 }
                 HorizontalDivider()
-                SettingsToggle("Pop-up notifications", "Show a notification when the app is in the background", prefs.popupEnabled, !busy) {
+                SettingsToggle(t(R.string.notif_popups), t(R.string.notif_popups_desc), prefs.popupEnabled, !busy) {
                     change(prefs.copy(popupEnabled = it))
                 }
             }
@@ -566,7 +578,7 @@ private fun SettingsNotificationsPage(
 
         SettingsGroup {
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                SettingsToggle("Weekly email digest", "A summary of what you missed", prefs.emailDigestEnabled, !busy) {
+                SettingsToggle(t(R.string.notif_digest), t(R.string.notif_digest_desc), prefs.emailDigestEnabled, !busy) {
                     change(prefs.copy(emailDigestEnabled = it))
                 }
             }
@@ -598,12 +610,12 @@ private fun SettingsAccountPage(
     fun changePassword() {
         when {
             currentPassword.isBlank() || newPassword.isBlank() || confirmPassword.isBlank() -> {
-                message = "Fill in all three password fields."
+                message = t(R.string.fill_password)
                 messageIsError = true
                 return
             }
             newPassword != confirmPassword -> {
-                message = "The new passwords don't match."
+                message = t(R.string.new_password_mismatch)
                 messageIsError = true
                 return
             }
@@ -622,7 +634,7 @@ private fun SettingsAccountPage(
                     currentPassword = ""
                     newPassword = ""
                     confirmPassword = ""
-                    message = "Password changed. Other devices were signed out."
+                    message = t(R.string.password_changed)
                     messageIsError = false
                 } else {
                     message = settingsFirstError(response)
@@ -631,7 +643,7 @@ private fun SettingsAccountPage(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                message = e.message ?: "Connection error"
+                message = e.message ?: t(R.string.connection_error)
                 messageIsError = true
             } finally {
                 busy = false
@@ -639,21 +651,21 @@ private fun SettingsAccountPage(
         }
     }
 
-    SettingsSubPage(title = "Account", onBack = onBack) {
+    SettingsSubPage(title = t(R.string.account), onBack = onBack) {
         SettingsGroup {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 SettingsInfo("Username", "@${p.username}")
-                SettingsInfo("Email", p.email.ifBlank { "—" })
+                SettingsInfo(t(R.string.email), p.email.ifBlank { "—" })
                 SettingsInfo(
-                    "Two-step verification",
+                    t(R.string.two_step),
                     when {
-                        twoFactor == null -> "Unavailable right now"
-                        twoFactor.enabled -> "On · ${twoFactor.recoveryCodesLeft} recovery codes left"
-                        else -> "Off"
+                        twoFactor == null -> t(R.string.unavailable_now)
+                        twoFactor.enabled -> t(R.string.two_step_on, twoFactor.recoveryCodesLeft)
+                        else -> t(R.string.off)
                     }
                 )
                 Text(
-                    "Turning two-step verification on or off and changing your email are not in the app yet.",
+                    t(R.string.two_step_not_yet),
                     color = MutedColor,
                     fontSize = 12.sp
                 )
@@ -662,13 +674,13 @@ private fun SettingsAccountPage(
 
         SettingsGroup {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Encryption", fontWeight = FontWeight.SemiBold)
+                Text(t(R.string.encryption), fontWeight = FontWeight.SemiBold)
                 Text(
-                    "Text messages are end-to-end encrypted. Photos, videos, voice notes, files, locations and polls are not encrypted yet.",
+                    t(R.string.encryption_desc),
                     color = MutedColor,
                     fontSize = 12.sp
                 )
-                SettingsInfo("This phone", if (E2ee.hasLocalIdentity()) "Keys ready" else "Not set up yet")
+                SettingsInfo(t(R.string.this_phone), if (E2ee.hasLocalIdentity()) t(R.string.keys_ready) else t(R.string.keys_not_set_up))
                 if (backupNotice.isNotBlank()) {
                     Text(backupNotice, color = MaterialTheme.colorScheme.primary)
                 }
@@ -678,16 +690,16 @@ private fun SettingsAccountPage(
                         backupNotice = ""
                     },
                     modifier = Modifier.fillMaxWidth()
-                ) { Text("Back up encryption keys") }
+                ) { Text(t(R.string.backup_keys_title)) }
             }
         }
 
         SettingsGroup {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Change password", fontWeight = FontWeight.SemiBold)
-                SettingsPasswordField("Current password", currentPassword) { currentPassword = it }
-                SettingsPasswordField("New password", newPassword) { newPassword = it }
-                SettingsPasswordField("Confirm new password", confirmPassword) { confirmPassword = it }
+                Text(t(R.string.change_password), fontWeight = FontWeight.SemiBold)
+                SettingsPasswordField(t(R.string.current_password), currentPassword) { currentPassword = it }
+                SettingsPasswordField(t(R.string.new_password), newPassword) { newPassword = it }
+                SettingsPasswordField(t(R.string.confirm_new_password), confirmPassword) { confirmPassword = it }
                 if (message.isNotBlank()) {
                     Text(
                         message,
@@ -699,13 +711,13 @@ private fun SettingsAccountPage(
                     enabled = !busy,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(if (busy) "Saving…" else "Change password")
+                    Text(if (busy) t(R.string.saving) else t(R.string.change_password))
                 }
             }
         }
 
         OutlinedButton(onClick = onSignOut, modifier = Modifier.fillMaxWidth()) {
-            Text("Sign out", color = DangerColor)
+            Text(t(R.string.sign_out), color = DangerColor)
         }
     }
 
@@ -714,7 +726,7 @@ private fun SettingsAccountPage(
             onDismiss = { showBackup = false },
             onSaved = {
                 showBackup = false
-                backupNotice = "Keys backed up."
+                backupNotice = t(R.string.keys_backed_up)
             }
         )
     }
@@ -753,7 +765,7 @@ private fun SettingsAvatar(p: UserProfile, photoUrl: String, size: Dp) {
         if (image != null) {
             Image(
                 bitmap = image,
-                contentDescription = "Profile photo",
+                contentDescription = t(R.string.profile_photo),
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
@@ -879,12 +891,12 @@ private fun settingsFirstError(response: Response<*>): String {
         val obj = settingsGson.fromJson(raw, JsonObject::class.java)
         val value = obj?.entrySet()?.firstOrNull()?.value
         when {
-            value == null -> "HTTP ${response.code()}"
-            value.isJsonArray -> value.asJsonArray.firstOrNull()?.asString ?: "HTTP ${response.code()}"
+            value == null -> t(R.string.http_error, response.code())
+            value.isJsonArray -> value.asJsonArray.firstOrNull()?.asString ?: t(R.string.http_error, response.code())
             else -> value.asString
         }
     } catch (e: Exception) {
         Log.w(SETTINGS_TAG, "Unreadable error body", e)
-        "HTTP ${response.code()}"
+        t(R.string.http_error, response.code())
     }
 }

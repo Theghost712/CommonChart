@@ -1,5 +1,9 @@
 package com.example.commonground
 
+import com.example.commonground.R
+import com.example.commonground.i18n.Strings.t
+
+
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -134,7 +138,7 @@ fun FileBubble(name: String, url: String?) {
         enabled = url != null,
         onClick = { url?.let { context.openLink(it) } }
     ) {
-        Text("📎 ${name.ifBlank { "File" }}")
+        Text("📎 ${name.ifBlank { t(R.string.file) }}")
     }
 }
 
@@ -151,7 +155,7 @@ fun LocationBubble(latitude: Double?, longitude: Double?) {
             TextButton(onClick = {
                 context.openLink(String.format(Locale.US, "geo:%.6f,%.6f?q=%.6f,%.6f", latitude, longitude, latitude, longitude))
             }) {
-                Text("Open in maps")
+                Text(t(R.string.open_in_maps))
             }
         }
     }
@@ -169,7 +173,7 @@ fun EventBubble(event: ChatEventSummary) {
             style = MaterialTheme.typography.bodySmall
         )
         if (event.cancelled) {
-            Text("Cancelled", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            Text(t(R.string.cancelled), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         }
     }
 }
@@ -203,7 +207,7 @@ fun PollBubble(poll: ChatPoll, onOption: (Int) -> Unit) {
             }
         }
         Text(
-            text = if (poll.allowsMultiple) "Choose one or more" else "Choose one",
+            text = if (poll.allowsMultiple) t(R.string.choose_one_or_more) else t(R.string.choose_one),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -229,20 +233,20 @@ fun PollDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Create a poll") },
+        title = { Text(t(R.string.create_poll)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = question,
                     onValueChange = { question = it },
-                    label = { Text("Question") },
+                    label = { Text(t(R.string.question)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = optionsText,
                     onValueChange = { optionsText = it },
-                    label = { Text("Options, one per line") },
+                    label = { Text(t(R.string.poll_options)) },
                     minLines = 3,
                     maxLines = 6,
                     modifier = Modifier.fillMaxWidth()
@@ -250,7 +254,7 @@ fun PollDialog(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Switch(checked = allowsMultiple, onCheckedChange = { allowsMultiple = it })
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Allow several answers")
+                    Text(t(R.string.allow_several))
                 }
             }
         },
@@ -259,12 +263,12 @@ fun PollDialog(
                 enabled = valid,
                 onClick = { onSend(question.trim(), options, allowsMultiple) }
             ) {
-                Text("Send")
+                Text(t(R.string.send))
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel")
+                Text(t(R.string.cancel))
             }
         }
     )
@@ -284,12 +288,12 @@ fun EventPickerSheet(onPick: (EventItem) -> Unit, onDismiss: () -> Unit) {
             if (response.isSuccessful) {
                 events = response.body()?.results.orEmpty()
             } else {
-                error = "Could not load events (HTTP ${response.code()})"
+                error = t(R.string.events_load_failed, response.code())
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            error = e.message ?: "Connection error"
+            error = e.message ?: t(R.string.connection_error)
         } finally {
             loading = false
         }
@@ -304,12 +308,12 @@ fun EventPickerSheet(onPick: (EventItem) -> Unit, onDismiss: () -> Unit) {
                 .padding(bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Text("Share an event", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text(t(R.string.share_an_event), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             Spacer(modifier = Modifier.height(8.dp))
             when {
                 loading -> CircularProgressIndicator()
                 error.isNotBlank() -> Text(error, color = MaterialTheme.colorScheme.error)
-                events.isEmpty() -> Text("There are no upcoming events to share.")
+                events.isEmpty() -> Text(t(R.string.no_events))
                 else -> events.forEach { event ->
                     Column(
                         modifier = Modifier

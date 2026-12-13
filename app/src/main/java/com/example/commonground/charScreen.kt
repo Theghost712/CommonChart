@@ -1,5 +1,9 @@
 package com.example.commonground
 
+import com.example.commonground.R
+import com.example.commonground.i18n.Strings.t
+
+
 import android.Manifest
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -33,7 +37,10 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.example.commonground.calls.CallManager
 import com.example.commonground.core.network.ApiClient
@@ -107,8 +114,8 @@ private fun RecordingIndicator(elapsedMs: Long, willCancel: Boolean, locked: Boo
         Spacer(modifier = Modifier.weight(1f))
         Text(
             text = when {
-                locked -> "Recording locked"
-                willCancel -> "Release to cancel"
+                locked -> t(R.string.recording_locked)
+                willCancel -> t(R.string.release_to_cancel)
                 else -> "◀ Slide to cancel · ▲ Lock"
             },
             color = if (willCancel) MaterialTheme.colorScheme.error
@@ -130,6 +137,8 @@ fun ChatScreen(
     var errorMessage by remember { mutableStateOf("") }
     var isLoading by remember { mutableStateOf(true) }
     var isSending by remember { mutableStateOf(false) }
+    // Set when no device on this phone has the chat key; shows the button that starts a new key.
+    var needsNewKey by remember { mutableStateOf(false) }
     // Increment to reload the history (used by the Retry button).
     var loadAttempt by remember { mutableIntStateOf(0) }
 
@@ -184,45 +193,52 @@ fun ChatScreen(
                     response.body()?.let { addMessage(it) }
                     onSuccess()
                 } else {
-                    errorMessage = "$failure HTTP ${response.code()}"
+                    errorMessage = "$failure ${t(R.string.http_error, response.code())}"
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                errorMessage = e.message ?: "Connection error"
+                errorMessage = e.message ?: t(R.string.connection_error)
             } finally {
                 isSending = false
             }
         }
     }
 
+    /** The key epoch to encrypt with. If this phone doesn't have the chat key yet, it asks the server again first. */
+    suspend fun chatEpoch(): Int? = E2ee.readyEpoch(conversationId) ?: E2ee.prepareChat(conversationId)
+
     /** Sends an encrypted photo, voice note or file. The file gets its own key, carried in the sealed payload. */
     fun sendMedia(kind: String, bytes: ByteArray, payload: SealedPayload) {
-        val epoch = E2ee.readyEpoch(conversationId)
-        if (epoch == null) {
-            errorMessage = NOT_READY_MESSAGE
-            return
-        }
-        runSend("Imeshindikana kutuma.") {
-            val (blob, key) = E2ee.encryptBlob(bytes)
-            val sealed = E2ee.sealPayload(conversationId, epoch, payload.copy(key = key))
-            uploadEncryptedMedia(conversationId, kind, sealed, epoch, blob)
+        scope.launch {
+            val epoch = chatEpoch()
+            if (epoch == null) {
+                errorMessage = notReadyMessage(); needsNewKey = true
+                return@launch
+            }
+            runSend(t(R.string.failed_send)) {
+                val (blob, key) = E2ee.encryptBlob(bytes)
+                val sealed = E2ee.sealPayload(conversationId, epoch, payload.copy(key = key))
+                uploadEncryptedMedia(conversationId, kind, sealed, epoch, blob)
+            }
         }
     }
 
     /** Sends a structured message (location, event, poll or poll vote) as an encrypted payload. */
     fun sendPayload(kind: String, payload: SealedPayload, failure: String) {
-        val epoch = E2ee.readyEpoch(conversationId)
-        if (epoch == null) {
-            errorMessage = NOT_READY_MESSAGE
-            return
-        }
-        runSend(failure) {
-            val sealed = E2ee.sealPayload(conversationId, epoch, payload)
-            ApiClient.service.sendMessage(
-                conversationId,
-                SendMessageRequest(body = "", kind = kind, encrypted = true, ciphertext = sealed, keyEpoch = epoch)
-            )
+        scope.launch {
+            val epoch = chatEpoch()
+            if (epoch == null) {
+                errorMessage = notReadyMessage(); needsNewKey = true
+                return@launch
+            }
+            runSend(failure) {
+                val sealed = E2ee.sealPayload(conversationId, epoch, payload)
+                ApiClient.service.sendMessage(
+                    conversationId,
+                    SendMessageRequest(body = "", kind = kind, encrypted = true, ciphertext = sealed, keyEpoch = epoch)
+                )
+            }
         }
     }
 
@@ -231,7 +247,7 @@ fun ChatScreen(
             scope.launch {
                 val bytes = withContext(Dispatchers.IO) { readUriBytes(context, uri) }
                 if (bytes == null) {
-                    errorMessage = "Could not read that photo."
+                    errorMessage = t(R.string.could_not_read_photo)
                 } else {
                     val prepared = withContext(Dispatchers.IO) { preparePhotoForChat(bytes) }
                     sendMedia("photo", prepared, SealedPayload(type = "photo", mime = "image/jpeg"))
@@ -245,12 +261,12 @@ fun ChatScreen(
             scope.launch {
                 val size = withContext(Dispatchers.IO) { queryFileSize(context, uri) }
                 if (size != null && size > MAX_CHAT_FILE_BYTES) {
-                    errorMessage = "Files can be at most 25 MB."
+                    errorMessage = t(R.string.file_too_big)
                     return@launch
                 }
                 val bytes = withContext(Dispatchers.IO) { readUriBytes(context, uri) }
                 if (bytes == null) {
-                    errorMessage = "Could not read that file."
+                    errorMessage = t(R.string.could_not_read_file)
                 } else {
                     val name = withContext(Dispatchers.IO) { queryFileName(context, uri) } ?: "file"
                     val mime = context.contentResolver.getType(uri) ?: "application/octet-stream"
@@ -269,7 +285,7 @@ fun ChatScreen(
         true
     } catch (e: Exception) {
         Log.w(TAG, "Could not start recording", e)
-        errorMessage = "Could not start recording."
+        errorMessage = t(R.string.could_not_start_recording)
         false
     }
 
@@ -280,7 +296,7 @@ fun ChatScreen(
         val file = voiceRecorder.stop()
         if (file == null || heldMs < MIN_VOICE_MS) {
             file?.delete()
-            errorMessage = "Hold the mic to record, then let go to send."
+            errorMessage = t(R.string.hold_mic_hint)
             return
         }
         scope.launch {
@@ -304,9 +320,9 @@ fun ChatScreen(
     // Permission is asked on the first press; the user then holds the mic again to record.
     val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         errorMessage = if (granted) {
-            "Hold the mic to record a voice message."
+            t(R.string.hold_mic_voice)
         } else {
-            "Allow microphone access to send voice messages."
+            t(R.string.mic_permission)
         }
     }
 
@@ -316,12 +332,12 @@ fun ChatScreen(
         requestCurrentLocation(context) { location ->
             isLocating = false
             if (location == null) {
-                errorMessage = "Couldn't find your location. Turn on GPS and try again."
+                errorMessage = t(R.string.location_not_found)
             } else {
                 sendPayload(
                     "location",
                     SealedPayload(type = "location", latitude = location.latitude, longitude = location.longitude),
-                    "Could not share your location."
+                    t(R.string.share_location_failed)
                 )
             }
         }
@@ -333,7 +349,7 @@ fun ChatScreen(
         if (results.values.any { it }) {
             shareCurrentLocation()
         } else {
-            errorMessage = "Allow location access to share your location."
+            errorMessage = t(R.string.location_permission)
         }
     }
 
@@ -362,7 +378,7 @@ fun ChatScreen(
             sendPayload(
                 "poll",
                 SealedPayload(type = "poll_vote", pollId = pollPayload.pollId, choices = next.sorted()),
-                "Could not record your vote."
+                t(R.string.vote_failed)
             )
             return
         }
@@ -381,12 +397,12 @@ fun ChatScreen(
                         messages = messages.map { if (it.id == message.id) it.copy(poll = updated) else it }
                     }
                 } else {
-                    errorMessage = "Could not record your vote. HTTP ${response.code()}"
+                    errorMessage = "${t(R.string.vote_failed)} ${t(R.string.http_error, response.code())}"
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                errorMessage = e.message ?: "Connection error"
+                errorMessage = e.message ?: t(R.string.connection_error)
             }
         }
     }
@@ -432,14 +448,14 @@ fun ChatScreen(
                 markAsRead(conversationId)
             } else {
                 if (messages.isEmpty()) {
-                    errorMessage = "Imeshindikana kupata ujumbe. HTTP ${response.code()}"
+                    errorMessage = t(R.string.load_failed, response.code())
                 }
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             if (messages.isEmpty()) {
-                errorMessage = e.message ?: "Connection error"
+                errorMessage = e.message ?: t(R.string.connection_error)
             }
         } finally {
             isLoading = false
@@ -465,6 +481,16 @@ fun ChatScreen(
                         launch {
                             delay(3000)
                             typingUser = null
+                        }
+                    }
+                } else if (event.type == "message.read" || event.type == "message.delivered") {
+                    // The other person's device received or read one of our messages: update our ticks.
+                    val affected = event.messageIds.toSet()
+                    val newStatus = if (event.type == "message.read") "read" else "delivered"
+                    launch {
+                        messages = messages.map { m ->
+                            val ours = m.senderUsername == currentUsername
+                            if (ours && m.id in affected && (newStatus == "read" || m.status == "sent")) m.copy(status = newStatus) else m
                         }
                     }
                 } else if (event.type == "poll.updated") {
@@ -493,18 +519,18 @@ fun ChatScreen(
                 title = { Text(contactName) },
                 navigationIcon = {
                     TextButton(onClick = onBack) {
-                        Text("Back")
+                        Text(t(R.string.back))
                     }
                 },
                 actions = {
                     TextButton(onClick = { CallManager.requestStart(conversationId, video = false) }) {
-                        Text("Call")
+                        Text(t(R.string.call))
                     }
                     TextButton(onClick = { CallManager.requestStart(conversationId, video = true) }) {
-                        Text("Video")
+                        Text(t(R.string.video))
                     }
                     TextButton(onClick = { showStyleSheet = true }) {
-                        Text("Style")
+                        Text(t(R.string.style))
                     }
                 }
             )
@@ -518,9 +544,14 @@ fun ChatScreen(
         ) {
             RoomBackground(color = roomStyle.backgroundColor, image = roomImage)
 
+            // Android 15+ draws edge to edge, so the window doesn't shrink for the keyboard.
+            // imePadding lifts the message box above it, and the message list shrinks to fit.
             Column(
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxSize()
+                    .imePadding()
             ) {
+                EncryptionNotice()
 
                 when {
                     isLoading -> Box(
@@ -546,7 +577,7 @@ fun ChatScreen(
                             )
                             Spacer(modifier = Modifier.height(12.dp))
                             Button(onClick = { loadAttempt++ }) {
-                                Text("Retry")
+                                Text(t(R.string.retry))
                             }
                         }
                     }
@@ -558,7 +589,7 @@ fun ChatScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "No messages yet. Say hello!",
+                            text = t(R.string.no_messages),
                             color = roomContent ?: MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
@@ -595,7 +626,7 @@ fun ChatScreen(
 
                 if (typingUser != null) {
                     Text(
-                        text = "$typingUser is typing...",
+                        text = t(R.string.typing, typingUser.toString()),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
@@ -613,7 +644,7 @@ fun ChatScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Replying to ${replyingToMessage?.senderUsername ?: "message"}",
+                                    text = t(R.string.replying_to, replyingToMessage?.senderUsername ?: t(R.string.message_word)),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.primary
                                 )
@@ -624,7 +655,7 @@ fun ChatScreen(
                                 )
                             }
                             IconButton(onClick = { replyingToMessage = null }) {
-                                Icon(imageVector = Icons.Default.Close, contentDescription = "Cancel reply")
+                                Icon(imageVector = Icons.Default.Close, contentDescription = t(R.string.cancel_reply))
                             }
                         }
                     }
@@ -633,7 +664,7 @@ fun ChatScreen(
                 // Send errors are shown here; load errors are shown in place of the list above.
                 if (isLocating) {
                     Text(
-                        text = "Finding your location…",
+                        text = t(R.string.finding_location),
                         modifier = Modifier.padding(horizontal = 12.dp)
                     )
                 }
@@ -643,6 +674,30 @@ fun ChatScreen(
                         color = MaterialTheme.colorScheme.error,
                         modifier = Modifier.padding(horizontal = 12.dp)
                     )
+                }
+
+                if (needsNewKey) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+                        Text(
+                            text = t(R.string.new_key_explain),
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        TextButton(
+                            enabled = !isSending,
+                            onClick = {
+                                scope.launch {
+                                    val epoch = E2ee.startNewChatKey(conversationId)
+                                    if (epoch != null) {
+                                        needsNewKey = false
+                                        errorMessage = ""
+                                    } else {
+                                        errorMessage = t(R.string.new_key_failed)
+                                    }
+                                }
+                            }
+                        ) { Text(t(R.string.start_new_key)) }
+                    }
                 }
 
                 Row(
@@ -663,35 +718,35 @@ fun ChatScreen(
                             onDismissRequest = { showAttachMenu = false }
                         ) {
                             DropdownMenuItem(
-                                text = { Text("Photo") },
+                                text = { Text(t(R.string.photo)) },
                                 onClick = {
                                     showAttachMenu = false
                                     photoPicker.launch("image/*")
                                 }
                             )
                             DropdownMenuItem(
-                                text = { Text("File") },
+                                text = { Text(t(R.string.file)) },
                                 onClick = {
                                     showAttachMenu = false
                                     filePicker.launch("*/*")
                                 }
                             )
                             DropdownMenuItem(
-                                text = { Text("Location") },
+                                text = { Text(t(R.string.location)) },
                                 onClick = {
                                     showAttachMenu = false
                                     onLocationClicked()
                                 }
                             )
                             DropdownMenuItem(
-                                text = { Text("Community event") },
+                                text = { Text(t(R.string.community_event)) },
                                 onClick = {
                                     showAttachMenu = false
                                     showEventPicker = true
                                 }
                             )
                             DropdownMenuItem(
-                                text = { Text("Poll") },
+                                text = { Text(t(R.string.poll)) },
                                 onClick = {
                                     showAttachMenu = false
                                     showPollDialog = true
@@ -708,22 +763,23 @@ fun ChatScreen(
                             modifier = Modifier.weight(1f)
                         )
                         if (recordLocked) {
-                            TextButton(onClick = { cancelRecording() }) { Text("Cancel") }
+                            TextButton(onClick = { cancelRecording() }) { Text(t(R.string.cancel)) }
                         }
                     } else {
                         OutlinedTextField(
                             value = messageText,
                             onValueChange = { messageText = it },
                             modifier = Modifier.weight(1f),
-                            placeholder = { Text("Andika ujumbe...") },
-                            maxLines = 4
+                            placeholder = { Text(t(R.string.message_placeholder)) },
+                            minLines = 1,
+                            maxLines = 8
                         )
                     }
 
                     Spacer(modifier = Modifier.width(8.dp))
 
                     if (messageText.isBlank() && recordLocked) {
-                        Button(onClick = { stopAndSendRecording() }) { Text("Send") }
+                        Button(onClick = { stopAndSendRecording() }) { Text(t(R.string.send)) }
                     } else if (messageText.isBlank()) {
                         // WhatsApp-style: hold to record, let go to send, slide left to cancel, slide up to lock.
                         Box(
@@ -782,21 +838,23 @@ fun ChatScreen(
                             enabled = !isSending && !isLoading,
                             onClick = {
                                 val textToSend = messageText.trim()
-                                val epoch = E2ee.readyEpoch(conversationId)
-                                if (epoch == null) {
-                                    errorMessage = "Encryption isn't ready for this chat yet. Try again in a moment."
-                                } else {
-                                    runSend("Ujumbe haukutumwa. Jaribu tena.", onSuccess = { messageText = "" }) {
-                                        val ciphertext = E2ee.encryptText(conversationId, epoch, textToSend)
-                                        ApiClient.service.sendMessage(
-                                            conversationId,
-                                            SendMessageRequest(body = "", encrypted = true, ciphertext = ciphertext, keyEpoch = epoch)
-                                        )
+                                scope.launch {
+                                    val epoch = chatEpoch()
+                                    if (epoch == null) {
+                                        errorMessage = notReadyMessage(); needsNewKey = true
+                                    } else {
+                                        runSend(t(R.string.send_failed), onSuccess = { messageText = "" }) {
+                                            val ciphertext = E2ee.encryptText(conversationId, epoch, textToSend)
+                                            ApiClient.service.sendMessage(
+                                                conversationId,
+                                                SendMessageRequest(body = "", encrypted = true, ciphertext = ciphertext, keyEpoch = epoch)
+                                            )
+                                        }
                                     }
                                 }
                             }
                         ) {
-                            Text("Send")
+                            Text(t(R.string.send))
                         }
                     }
                 }
@@ -832,7 +890,7 @@ fun ChatScreen(
                             cancelled = event.status == "cancelled"
                         )
                     ),
-                    "Could not share the event."
+                    t(R.string.share_event_failed)
                 )
             },
             onDismiss = { showEventPicker = false }
@@ -852,7 +910,7 @@ fun ChatScreen(
                         options = options,
                         allowsMultiple = allowsMultiple
                     ),
-                    "Could not create the poll."
+                    t(R.string.poll_failed)
                 )
             },
             onDismiss = { showPollDialog = false }
@@ -906,7 +964,7 @@ private fun MessageBubble(
                 ) {
                     when {
                         message.isDeleted -> Text(
-                            text = "Message deleted",
+                            text = t(R.string.message_deleted),
                             modifier = Modifier.weight(1f, fill = false)
                         )
                         sealed != null && sealed.type == "photo" -> Column {
@@ -960,11 +1018,15 @@ private fun MessageBubble(
                     }
                     if (isMine) {
                         Spacer(modifier = Modifier.width(6.dp))
-                        Icon(
-                            imageVector = Icons.Default.Done,
-                            contentDescription = "Sent",
-                            modifier = Modifier.size(16.dp),
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f)
+                        // WhatsApp-style: one grey tick sent, two grey delivered, two blue read.
+                        val read = message.status == "read"
+                        val delivered = read || message.status == "delivered"
+                        Text(
+                            text = if (delivered) "✓✓" else "✓",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (read) ReadTickColor else MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f),
+                            modifier = Modifier.align(Alignment.Bottom)
                         )
                     }
                 }
@@ -975,21 +1037,21 @@ private fun MessageBubble(
             onDismissRequest = { showMenu = false }
         ) {
             DropdownMenuItem(
-                text = { Text("Copy Text") },
+                text = { Text(t(R.string.copy_text)) },
                 onClick = {
                     showMenu = false
                     onCopy(message.body)
                 }
             )
             DropdownMenuItem(
-                text = { Text("Reply") },
+                text = { Text(t(R.string.reply)) },
                 onClick = {
                     showMenu = false
                     onReply(message)
                 }
             )
             DropdownMenuItem(
-                text = { Text("Delete") },
+                text = { Text(t(R.string.delete)) },
                 onClick = {
                     showMenu = false
                     onDelete(message)
@@ -1014,7 +1076,36 @@ private fun revealMessage(conversationId: Int, message: MessageItem): MessageIte
     return message.copy(body = payload.text, decrypted = payload)
 }
 
-private const val NOT_READY_MESSAGE = "Encryption isn't ready for this chat yet. Try again in a moment."
+/** Blue used for the "read" double tick, as in WhatsApp. */
+private val ReadTickColor = Color(0xFF34B7F1)
+
+/** Shown at the top of every chat, like WhatsApp's notice that messages are end-to-end encrypted. */
+@Composable
+private fun EncryptionNotice() {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        shape = RoundedCornerShape(8.dp),
+        color = Color(0xFFFFF3C4)
+    ) {
+        Row(
+            modifier = Modifier.padding(10.dp),
+            verticalAlignment = Alignment.Top
+        ) {
+            Text("🔒", fontSize = 14.sp)
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = t(R.string.e2ee_banner),
+                fontSize = 12.sp,
+                color = Color(0xFF5F5A3E)
+            )
+        }
+    }
+}
+
+/** Read at use time, so it follows the language the user chose. */
+private fun notReadyMessage(): String = t(R.string.not_ready)
 
 
 private suspend fun markAsRead(conversationId: Int) {
