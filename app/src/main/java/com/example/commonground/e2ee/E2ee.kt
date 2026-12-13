@@ -52,6 +52,7 @@ object E2ee {
     private const val SALT_BYTES = 16
     private const val PBKDF2_ITERATIONS = 600_000
     const val MIN_PIN_LENGTH = 6
+    private val BLOB_AAD = "blob|v1".toByteArray(Charsets.UTF_8)
 
     private val secureRandom = SecureRandom()
     private val gson = Gson()
@@ -250,6 +251,42 @@ object E2ee {
         cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(TAG_BITS, iv))
         cipher.updateAAD(messageAad(conversationId, epoch))
         return b64(iv + cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8)))
+    }
+
+    /** Seals a structured message payload with the chat key. */
+    fun sealPayload(conversationId: Int, epoch: Int, payload: SealedPayload): String =
+        encryptText(conversationId, epoch, gson.toJson(payload))
+
+    /** Opens a sealed payload, or returns null if it can't be read on this phone. */
+    fun openPayload(conversationId: Int, epoch: Int, sealed: String): SealedPayload? =
+        decryptText(conversationId, epoch, sealed)?.let {
+            try {
+                gson.fromJson(it, SealedPayload::class.java)
+            } catch (e: Exception) {
+                Log.w(TAG, "Unreadable payload in chat $conversationId", e)
+                null
+            }
+        }
+
+    /**
+     * Encrypts a file (photo, voice note, document) with a fresh key of its own.
+     * Returns the ciphertext to upload and the base64 key, which travels inside the sealed payload.
+     */
+    fun encryptBlob(plain: ByteArray): Pair<ByteArray, String> {
+        val key = random(KEY_BYTES)
+        val iv = random(IV_BYTES)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(TAG_BITS, iv))
+        cipher.updateAAD(BLOB_AAD)
+        return (iv + cipher.doFinal(plain)) to b64(key)
+    }
+
+    /** Reverses [encryptBlob]. Throws if the file was altered or the key is wrong. */
+    fun decryptBlob(blob: ByteArray, keyB64: String): ByteArray {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(unb64(keyB64), "AES"), GCMParameterSpec(TAG_BITS, blob.copyOfRange(0, IV_BYTES)))
+        cipher.updateAAD(BLOB_AAD)
+        return cipher.doFinal(blob.copyOfRange(IV_BYTES, blob.size))
     }
 
     /** Decrypts a message, or returns null if this phone doesn't hold the key or the message was altered. */

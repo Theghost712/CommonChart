@@ -34,6 +34,15 @@ import com.example.commonground.calls.CallManager
 import com.example.commonground.core.network.ApiClient
 import com.example.commonground.data.local.RoomStyleStore
 import com.example.commonground.e2ee.E2ee
+import com.example.commonground.e2ee.EncryptedFileBubble
+import com.example.commonground.e2ee.EncryptedPhotoBubble
+import com.example.commonground.e2ee.EncryptedVoiceBubble
+import com.example.commonground.e2ee.SealedPayload
+import com.example.commonground.e2ee.preparePhotoForChat
+import com.example.commonground.e2ee.uploadEncryptedMedia
+import com.example.commonground.e2ee.withPollState
+import com.example.commonground.data.remote.model.ChatEventSummary
+import java.util.UUID
 import com.example.commonground.data.remote.model.ChatPoll
 import com.example.commonground.data.remote.model.ChatSocketEvent
 import com.example.commonground.data.remote.model.CreatePollRequest
@@ -175,9 +184,33 @@ fun ChatScreen(
         }
     }
 
-    fun sendMedia(kind: String, bytes: ByteArray, mimeType: String, fileName: String) {
+    /** Sends an encrypted photo, voice note or file. The file gets its own key, carried in the sealed payload. */
+    fun sendMedia(kind: String, bytes: ByteArray, payload: SealedPayload) {
+        val epoch = E2ee.readyEpoch(conversationId)
+        if (epoch == null) {
+            errorMessage = NOT_READY_MESSAGE
+            return
+        }
         runSend("Imeshindikana kutuma.") {
-            uploadChatMedia(conversationId, kind, bytes, mimeType, fileName)
+            val (blob, key) = E2ee.encryptBlob(bytes)
+            val sealed = E2ee.sealPayload(conversationId, epoch, payload.copy(key = key))
+            uploadEncryptedMedia(conversationId, kind, sealed, epoch, blob)
+        }
+    }
+
+    /** Sends a structured message (location, event, poll or poll vote) as an encrypted payload. */
+    fun sendPayload(kind: String, payload: SealedPayload, failure: String) {
+        val epoch = E2ee.readyEpoch(conversationId)
+        if (epoch == null) {
+            errorMessage = NOT_READY_MESSAGE
+            return
+        }
+        runSend(failure) {
+            val sealed = E2ee.sealPayload(conversationId, epoch, payload)
+            ApiClient.service.sendMessage(
+                conversationId,
+                SendMessageRequest(body = "", kind = kind, encrypted = true, ciphertext = sealed, keyEpoch = epoch)
+            )
         }
     }
 
@@ -188,7 +221,8 @@ fun ChatScreen(
                 if (bytes == null) {
                     errorMessage = "Could not read that photo."
                 } else {
-                    sendMedia("photo", bytes, context.contentResolver.getType(uri) ?: "image/jpeg", "photo.jpg")
+                    val prepared = withContext(Dispatchers.IO) { preparePhotoForChat(bytes) }
+                    sendMedia("photo", prepared, SealedPayload(type = "photo", mime = "image/jpeg"))
                 }
             }
         }
@@ -208,7 +242,7 @@ fun ChatScreen(
                 } else {
                     val name = withContext(Dispatchers.IO) { queryFileName(context, uri) } ?: "file"
                     val mime = context.contentResolver.getType(uri) ?: "application/octet-stream"
-                    sendMedia("file", bytes, mime, name)
+                    sendMedia("file", bytes, SealedPayload(type = "file", name = name, mime = mime))
                 }
             }
         }
@@ -245,7 +279,7 @@ fun ChatScreen(
                     file.delete()
                 }
             }
-            sendMedia("voice", bytes, "audio/mp4", "voice.m4a")
+            sendMedia("voice", bytes, SealedPayload(type = "voice", mime = "audio/mp4", durationMs = heldMs.toInt()))
         }
     }
 
@@ -272,9 +306,11 @@ fun ChatScreen(
             if (location == null) {
                 errorMessage = "Couldn't find your location. Turn on GPS and try again."
             } else {
-                runSend("Could not share your location.") {
-                    ApiClient.service.sendLocation(conversationId, LocationRequest(location.latitude, location.longitude))
-                }
+                sendPayload(
+                    "location",
+                    SealedPayload(type = "location", latitude = location.latitude, longitude = location.longitude),
+                    "Could not share your location."
+                )
             }
         }
     }
@@ -303,6 +339,21 @@ fun ChatScreen(
 
     /** Votes on one poll option. Tapping a chosen option takes that vote back. */
     fun votePoll(message: MessageItem, optionId: Int) {
+        val pollPayload = message.decrypted
+        if (message.encrypted && pollPayload != null && pollPayload.type == "poll") {
+            val current = message.poll?.options?.filter { it.mine }?.map { it.id }?.toSet().orEmpty()
+            val next = when {
+                optionId in current -> current - optionId
+                pollPayload.allowsMultiple -> current + optionId
+                else -> setOf(optionId)
+            }
+            sendPayload(
+                "poll",
+                SealedPayload(type = "poll_vote", pollId = pollPayload.pollId, choices = next.sorted()),
+                "Could not record your vote."
+            )
+            return
+        }
         val poll = messages.firstOrNull { it.id == message.id }?.poll ?: return
         val mine = poll.options.filter { it.mine }.map { it.id }.toSet()
         val next = when {
@@ -487,7 +538,11 @@ fun ChatScreen(
                             .fillMaxWidth()
                             .padding(12.dp)
                     ) {
-                        items(messages, key = { it.id }) { message ->
+                        // Encrypted poll votes are tallied into their poll, so they aren't shown on their own.
+                        val visible = messages
+                            .filter { it.decrypted?.type != "poll_vote" }
+                            .map { withPollState(messages, it, currentUsername) }
+                        items(visible, key = { it.id }) { message ->
                             MessageBubble(
                                 message = message,
                                 isMine = message.senderUsername == currentUsername,
@@ -686,9 +741,21 @@ fun ChatScreen(
         EventPickerSheet(
             onPick = { event ->
                 showEventPicker = false
-                runSend("Could not share the event.") {
-                    ApiClient.service.shareEvent(conversationId, ShareEventRequest(eventId = event.id))
-                }
+                sendPayload(
+                    "event",
+                    SealedPayload(
+                        type = "event",
+                        event = ChatEventSummary(
+                            id = event.id,
+                            title = event.title,
+                            startsAt = event.startsAt,
+                            location = event.location,
+                            community = event.communityName,
+                            cancelled = event.status == "cancelled"
+                        )
+                    ),
+                    "Could not share the event."
+                )
             },
             onDismiss = { showEventPicker = false }
         )
@@ -698,12 +765,17 @@ fun ChatScreen(
         PollDialog(
             onSend = { question, options, allowsMultiple ->
                 showPollDialog = false
-                runSend("Could not create the poll.") {
-                    ApiClient.service.createPoll(
-                        conversationId,
-                        CreatePollRequest(question = question, options = options, allowsMultiple = allowsMultiple)
-                    )
-                }
+                sendPayload(
+                    "poll",
+                    SealedPayload(
+                        type = "poll",
+                        pollId = UUID.randomUUID().toString(),
+                        question = question,
+                        options = options,
+                        allowsMultiple = allowsMultiple
+                    ),
+                    "Could not create the poll."
+                )
             },
             onDismiss = { showPollDialog = false }
         )
@@ -724,6 +796,7 @@ private fun MessageBubble(
     isMine: Boolean,
     onPollOption: (Int) -> Unit
 ) {
+    val sealed = message.decrypted
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start
@@ -748,6 +821,23 @@ private fun MessageBubble(
                         text = "Message deleted",
                         modifier = Modifier.weight(1f, fill = false)
                     )
+                    sealed != null && sealed.type == "photo" -> Column {
+                        EncryptedPhotoBubble(absoluteMediaUrl(message.mediaUrl), sealed.key)
+                        if (sealed.text.isNotBlank()) Text(text = sealed.text)
+                    }
+                    sealed != null && sealed.type == "voice" -> EncryptedVoiceBubble(
+                        url = absoluteMediaUrl(message.mediaUrl),
+                        keyB64 = sealed.key,
+                        durationMs = sealed.durationMs ?: message.durationMs
+                    )
+                    sealed != null && sealed.type == "file" -> EncryptedFileBubble(
+                        name = sealed.name.ifBlank { message.fileName ?: "" },
+                        url = absoluteMediaUrl(message.mediaUrl),
+                        keyB64 = sealed.key,
+                        mime = sealed.mime
+                    )
+                    sealed != null && sealed.type == "location" -> LocationBubble(sealed.latitude, sealed.longitude)
+                    sealed != null && sealed.type == "event" && sealed.event != null -> EventBubble(sealed.event)
                     message.kind == "photo" -> Column {
                         PhotoBubble(absoluteMediaUrl(message.mediaUrl))
                         if (message.body.isNotBlank()) {
@@ -798,10 +888,19 @@ private fun MessageBubble(
 /** Turns an encrypted message into readable text on this phone. Other messages are returned as they are. */
 private fun revealMessage(conversationId: Int, message: MessageItem): MessageItem {
     if (!message.encrypted) return message
-    val epoch = message.keyEpoch ?: return message.copy(body = "🔒 Can't open this message on this phone")
-    val text = E2ee.decryptText(conversationId, epoch, message.ciphertext)
-    return message.copy(body = text ?: "🔒 Can't open this message on this phone")
+    val unreadable = "🔒 Can't open this message on this phone"
+    val epoch = message.keyEpoch ?: return message.copy(body = unreadable)
+    // Plain text messages are sealed directly. Everything else carries a structured payload.
+    if (message.kind == "text") {
+        return message.copy(body = E2ee.decryptText(conversationId, epoch, message.ciphertext) ?: unreadable)
+    }
+    val payload = E2ee.openPayload(conversationId, epoch, message.ciphertext)
+        ?: return message.copy(body = unreadable)
+    return message.copy(body = payload.text, decrypted = payload)
 }
+
+private const val NOT_READY_MESSAGE = "Encryption isn't ready for this chat yet. Try again in a moment."
+
 
 private suspend fun markAsRead(conversationId: Int) {
     try {

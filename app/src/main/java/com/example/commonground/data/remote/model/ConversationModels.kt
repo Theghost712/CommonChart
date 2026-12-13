@@ -114,6 +114,9 @@ data class MessageItem(
     /** Event messages: the community event that was shared. */
     @SerializedName("shared_event")
     val sharedEvent: ChatEventSummary? = null,
+    /** Set on this phone after an encrypted message is opened. Never sent by or to the server. */
+    @Transient
+    val decrypted: com.example.commonground.e2ee.SealedPayload? = null,
     /** Poll messages: the question, options and vote counts. */
     val poll: ChatPoll? = null,
     @SerializedName("created_at")
@@ -188,6 +191,7 @@ data class EventPage(
 
 data class SendMessageRequest(
     val body: String,
+    val kind: String = "text",
     val encrypted: Boolean = false,
     val ciphertext: String = "",
     @SerializedName("key_epoch")
