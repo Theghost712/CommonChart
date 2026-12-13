@@ -11,10 +11,10 @@ import java.util.concurrent.TimeUnit
 
 object ApiClient {
 
-    private const val BASE_URL = "http://192.168.100.6:8000/"
+    private const val BASE_URL = "http://192.168.100.26:8000/"
 
-    /** WebSocket root, e.g. ws://192.168.100.6:8000/ws/ (https becomes wss). */
-    const val WS_BASE_URL = "ws://192.168.100.6:8000/ws/"
+    /** WebSocket root, e.g. ws://192.168.100.26:8000/ws/ (https becomes wss). */
+    const val WS_BASE_URL = "ws://192.168.100.26:8000/ws/"
 
     /**
      * Origin sent with WebSocket requests. The backend's Origin check rejects connections
