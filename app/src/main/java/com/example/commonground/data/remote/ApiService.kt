@@ -76,6 +76,17 @@ interface ApiService {
         @Part file: MultipartBody.Part
     ): Response<MessageItem>
 
+    @Multipart
+    @POST("api/v1/conversations/{conversationId}/media/")
+    suspend fun uploadEncryptedChatMedia(
+        @Path("conversationId") conversationId: Int,
+        @Part("kind") kind: RequestBody,
+        @Part("encrypted") encrypted: RequestBody,
+        @Part("key_epoch") keyEpoch: RequestBody,
+        @Part("ciphertext") ciphertext: RequestBody,
+        @Part file: MultipartBody.Part
+    ): Response<MessageItem>
+
     @POST("api/v1/conversations/{conversationId}/messages/")
     suspend fun sendMessage(
         @Path("conversationId") conversationId: Int,
