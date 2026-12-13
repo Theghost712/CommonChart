@@ -208,6 +208,7 @@ data class WebSocketTicketResponse(
  */
 data class ChatSocketEvent(
     val type: String = "",
+    val username: String? = null,
     val message: MessageItem? = null,
     @SerializedName("message_id")
     val messageId: Int? = null,

@@ -90,7 +90,7 @@ fun HomeScreen(
             ) {
                 val tabs = listOf(
                     "Home" to "⌂",
-                    "Communities" to "◎",
+                    "Calls" to "📞",
                     "Chats" to "✉",
                     "Notifications" to "♧",
                     "Profile" to "●"
@@ -168,7 +168,9 @@ fun HomeScreen(
                 }
             }
 
-            if (selectedTab == "Chats" || selectedTab == "Home") {
+            if (selectedTab == "Calls") {
+                CallsSection(conversations = conversations, onOpenConversation = onOpenConversation)
+            } else if (selectedTab == "Chats" || selectedTab == "Home") {
 
                 Column(
                     modifier = Modifier
@@ -538,6 +540,93 @@ private fun ConversationCard(
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CallsSection(
+    conversations: List<Conversation>,
+    onOpenConversation: (Int, String) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 18.dp)
+    ) {
+        Spacer(Modifier.height(22.dp))
+        Text(
+            "Recent Calls & Contacts",
+            fontSize = 20.sp,
+            fontWeight = FontWeight.Bold,
+            color = DarkText
+        )
+        Text(
+            "Start an audio or video call with your contacts",
+            fontSize = 12.sp,
+            color = MutedText
+        )
+        Spacer(Modifier.height(16.dp))
+
+        if (conversations.isEmpty()) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("No contacts available for calling", color = MutedText)
+            }
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(conversations) { conversation ->
+                    Card(
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(46.dp)
+                                    .clip(CircleShape)
+                                    .background(Purple.copy(alpha = 0.12f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    conversation.displayTitle.take(1).uppercase(),
+                                    fontWeight = FontWeight.Bold,
+                                    color = Purple
+                                )
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    conversation.displayTitle,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.sp,
+                                    color = DarkText
+                                )
+                                Text(
+                                    "Tap to open chat & call",
+                                    fontSize = 12.sp,
+                                    color = MutedText
+                                )
+                            }
+                            Button(
+                                onClick = { onOpenConversation(conversation.id, conversation.displayTitle) },
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = Purple)
+                            ) {
+                                Text("Call", fontSize = 12.sp)
+                            }
+                        }
+                    }
                 }
             }
         }

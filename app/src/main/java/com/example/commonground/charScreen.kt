@@ -7,6 +7,8 @@ import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.background
@@ -18,6 +20,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Done
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -27,11 +30,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.commonground.calls.CallManager
 import com.example.commonground.core.network.ApiClient
+import com.example.commonground.data.local.MessageLocalStore
 import com.example.commonground.data.local.RoomStyleStore
 import com.example.commonground.e2ee.E2ee
 import com.example.commonground.e2ee.EncryptedFileBubble
@@ -151,13 +157,19 @@ fun ChatScreen(
     var showPollDialog by remember { mutableStateOf(false) }
     val voiceRecorder = remember { VoiceRecorder(context) }
 
+    var typingUser by remember { mutableStateOf<String?>(null) }
+    var replyingToMessage by remember { mutableStateOf<MessageItem?>(null) }
+    val clipboardManager = LocalClipboardManager.current
+
     DisposableEffect(Unit) {
         onDispose { voiceRecorder.cancel() }
     }
 
     fun addMessage(newMessage: MessageItem) {
         if (messages.none { it.id == newMessage.id }) {
-            messages = messages + revealMessage(conversationId, newMessage)
+            val revealed = revealMessage(conversationId, newMessage)
+            messages = messages + revealed
+            MessageLocalStore.appendMessage(context, conversationId, revealed)
         }
     }
 
@@ -401,22 +413,34 @@ fun ChatScreen(
 
     // Load the history, and mark it read once it is on screen.
     LaunchedEffect(conversationId, loadAttempt) {
-        isLoading = true
+        val cached = MessageLocalStore.loadMessages(context, conversationId)
+        if (cached.isNotEmpty()) {
+            messages = cached.map { revealMessage(conversationId, it) }
+            isLoading = false
+        } else {
+            isLoading = true
+        }
         errorMessage = ""
         try {
             // Get this chat's key first, so encrypted history can be opened.
             E2ee.prepareChat(conversationId)
             val response = ApiClient.service.getMessages(conversationId)
             if (response.isSuccessful) {
-                messages = (response.body() ?: emptyList()).map { revealMessage(conversationId, it) }
+                val fetched = (response.body() ?: emptyList()).map { revealMessage(conversationId, it) }
+                messages = fetched
+                MessageLocalStore.saveMessages(context, conversationId, fetched)
                 markAsRead(conversationId)
             } else {
-                errorMessage = "Imeshindikana kupata ujumbe. HTTP ${response.code()}"
+                if (messages.isEmpty()) {
+                    errorMessage = "Imeshindikana kupata ujumbe. HTTP ${response.code()}"
+                }
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            errorMessage = e.message ?: "Connection error"
+            if (messages.isEmpty()) {
+                errorMessage = e.message ?: "Connection error"
+            }
         } finally {
             isLoading = false
         }
@@ -433,6 +457,14 @@ fun ChatScreen(
                         addMessage(incoming)
                         if (incoming.senderUsername != currentUsername) {
                             markAsRead(conversationId)
+                        }
+                    }
+                } else if (event.type == "user_typing") {
+                    if (event.username != null && event.username != currentUsername) {
+                        typingUser = event.username
+                        launch {
+                            delay(3000)
+                            typingUser = null
                         }
                     }
                 } else if (event.type == "poll.updated") {
@@ -546,8 +578,54 @@ fun ChatScreen(
                             MessageBubble(
                                 message = message,
                                 isMine = message.senderUsername == currentUsername,
-                                onPollOption = { optionId -> votePoll(message, optionId) }
+                                onPollOption = { optionId -> votePoll(message, optionId) },
+                                onCopy = { text ->
+                                    clipboardManager.setText(AnnotatedString(text))
+                                },
+                                onReply = { msg ->
+                                    replyingToMessage = msg
+                                },
+                                onDelete = { msg ->
+                                    messages = messages.filter { it.id != msg.id }
+                                }
                             )
+                        }
+                    }
+                }
+
+                if (typingUser != null) {
+                    Text(
+                        text = "$typingUser is typing...",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
+                    )
+                }
+
+                if (replyingToMessage != null) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Replying to ${replyingToMessage?.senderUsername ?: "message"}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = replyingToMessage?.body ?: "",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1
+                                )
+                            }
+                            IconButton(onClick = { replyingToMessage = null }) {
+                                Icon(imageVector = Icons.Default.Close, contentDescription = "Cancel reply")
+                            }
                         }
                     }
                 }
@@ -790,96 +868,133 @@ private fun keepMyVotes(previous: ChatPoll?, fresh: ChatPoll): ChatPoll =
         }
     )
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MessageBubble(
     message: MessageItem,
     isMine: Boolean,
-    onPollOption: (Int) -> Unit
+    onPollOption: (Int) -> Unit,
+    onCopy: (String) -> Unit = {},
+    onReply: (MessageItem) -> Unit = {},
+    onDelete: (MessageItem) -> Unit = {}
 ) {
+    var showMenu by remember { mutableStateOf(false) }
     val sealed = message.decrypted
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start
-    ) {
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = if (isMine) {
-                MaterialTheme.colorScheme.primaryContainer
-            } else {
-                MaterialTheme.colorScheme.surfaceVariant
-            },
-            modifier = Modifier
-                .padding(vertical = 4.dp)
-                .widthIn(max = 280.dp)
+    Box {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start
         ) {
-            Row(
-                modifier = Modifier.padding(12.dp),
-                verticalAlignment = Alignment.Bottom
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = if (isMine) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant
+                },
+                modifier = Modifier
+                    .padding(vertical = 4.dp)
+                    .widthIn(max = 280.dp)
+                    .combinedClickable(
+                        onClick = {},
+                        onLongClick = { showMenu = true }
+                    )
             ) {
-                when {
-                    message.isDeleted -> Text(
-                        text = "Message deleted",
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    sealed != null && sealed.type == "photo" -> Column {
-                        EncryptedPhotoBubble(absoluteMediaUrl(message.mediaUrl), sealed.key)
-                        if (sealed.text.isNotBlank()) Text(text = sealed.text)
-                    }
-                    sealed != null && sealed.type == "voice" -> EncryptedVoiceBubble(
-                        url = absoluteMediaUrl(message.mediaUrl),
-                        keyB64 = sealed.key,
-                        durationMs = sealed.durationMs ?: message.durationMs
-                    )
-                    sealed != null && sealed.type == "file" -> EncryptedFileBubble(
-                        name = sealed.name.ifBlank { message.fileName ?: "" },
-                        url = absoluteMediaUrl(message.mediaUrl),
-                        keyB64 = sealed.key,
-                        mime = sealed.mime
-                    )
-                    sealed != null && sealed.type == "location" -> LocationBubble(sealed.latitude, sealed.longitude)
-                    sealed != null && sealed.type == "event" && sealed.event != null -> EventBubble(sealed.event)
-                    message.kind == "photo" -> Column {
-                        PhotoBubble(absoluteMediaUrl(message.mediaUrl))
-                        if (message.body.isNotBlank()) {
-                            Text(text = message.body)
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.Bottom
+                ) {
+                    when {
+                        message.isDeleted -> Text(
+                            text = "Message deleted",
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        sealed != null && sealed.type == "photo" -> Column {
+                            EncryptedPhotoBubble(absoluteMediaUrl(message.mediaUrl), sealed.key)
+                            if (sealed.text.isNotBlank()) Text(text = sealed.text)
                         }
-                    }
-                    message.kind == "voice" -> VoiceBubble(
-                        url = absoluteMediaUrl(message.mediaUrl),
-                        durationMs = message.durationMs
-                    )
-                    message.kind == "file" -> Column {
-                        FileBubble(
-                            name = message.fileName ?: message.body,
-                            url = absoluteMediaUrl(message.mediaUrl)
+                        sealed != null && sealed.type == "voice" -> EncryptedVoiceBubble(
+                            url = absoluteMediaUrl(message.mediaUrl),
+                            keyB64 = sealed.key,
+                            durationMs = sealed.durationMs ?: message.durationMs
+                        )
+                        sealed != null && sealed.type == "file" -> EncryptedFileBubble(
+                            name = sealed.name.ifBlank { message.fileName ?: "" },
+                            url = absoluteMediaUrl(message.mediaUrl),
+                            keyB64 = sealed.key,
+                            mime = sealed.mime
+                        )
+                        sealed != null && sealed.type == "location" -> LocationBubble(sealed.latitude, sealed.longitude)
+                        sealed != null && sealed.type == "event" && sealed.event != null -> EventBubble(sealed.event)
+                        message.kind == "photo" -> Column {
+                            PhotoBubble(absoluteMediaUrl(message.mediaUrl))
+                            if (message.body.isNotBlank()) {
+                                Text(text = message.body)
+                            }
+                        }
+                        message.kind == "voice" -> VoiceBubble(
+                            url = absoluteMediaUrl(message.mediaUrl),
+                            durationMs = message.durationMs
+                        )
+                        message.kind == "file" -> Column {
+                            FileBubble(
+                                name = message.fileName ?: message.body,
+                                url = absoluteMediaUrl(message.mediaUrl)
+                            )
+                        }
+                        message.kind == "location" -> LocationBubble(message.latitude, message.longitude)
+                        message.kind == "event" -> Column {
+                            message.sharedEvent?.let { EventBubble(it) }
+                            if (message.body.isNotBlank()) {
+                                Text(text = message.body)
+                            }
+                        }
+                        message.kind == "poll" && message.poll != null -> PollBubble(
+                            poll = message.poll,
+                            onOption = onPollOption
+                        )
+                        else -> Text(
+                            text = message.body,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
                     }
-                    message.kind == "location" -> LocationBubble(message.latitude, message.longitude)
-                    message.kind == "event" -> Column {
-                        message.sharedEvent?.let { EventBubble(it) }
-                        if (message.body.isNotBlank()) {
-                            Text(text = message.body)
-                        }
+                    if (isMine) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Icon(
+                            imageVector = Icons.Default.Done,
+                            contentDescription = "Sent",
+                            modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f)
+                        )
                     }
-                    message.kind == "poll" && message.poll != null -> PollBubble(
-                        poll = message.poll,
-                        onOption = onPollOption
-                    )
-                    else -> Text(
-                        text = message.body,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                }
-                if (isMine) {
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Icon(
-                        imageVector = Icons.Default.Done,
-                        contentDescription = "Sent",
-                        modifier = Modifier.size(16.dp),
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f)
-                    )
                 }
             }
+        }
+        DropdownMenu(
+            expanded = showMenu,
+            onDismissRequest = { showMenu = false }
+        ) {
+            DropdownMenuItem(
+                text = { Text("Copy Text") },
+                onClick = {
+                    showMenu = false
+                    onCopy(message.body)
+                }
+            )
+            DropdownMenuItem(
+                text = { Text("Reply") },
+                onClick = {
+                    showMenu = false
+                    onReply(message)
+                }
+            )
+            DropdownMenuItem(
+                text = { Text("Delete") },
+                onClick = {
+                    showMenu = false
+                    onDelete(message)
+                }
+            )
         }
     }
 }
