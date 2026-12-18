@@ -31,7 +31,15 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.commonground.alerts.MessageAlerts
+import com.example.commonground.alerts.PendingOpen
 import com.example.commonground.core.network.ApiClient
+import android.Manifest
+import android.content.Intent
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.collectAsState
 import com.example.commonground.data.auth.SessionManager
 import com.example.commonground.data.remote.model.LoginRequest
 import com.example.commonground.ui.theme.CommonGroundTheme
@@ -54,11 +62,27 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         CallManager.init(applicationContext)
         E2ee.init(applicationContext)
+        MessageAlerts.init(applicationContext)
+        handleOpenIntent(intent)
 
         setContent {
             CommonGroundTheme {
                 LoginScreen()
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleOpenIntent(intent)
+    }
+
+    /** A tapped message notification asks to open its chat once the user is signed in. */
+    private fun handleOpenIntent(intent: Intent?) {
+        val id = intent?.getIntExtra(PendingOpen.EXTRA_CONVERSATION_ID, -1) ?: -1
+        if (id > 0) {
+            MessageAlerts.requestOpen(id)
+            intent?.removeExtra(PendingOpen.EXTRA_CONVERSATION_ID)
         }
     }
 }
@@ -74,6 +98,7 @@ fun LoginScreen() {
         mutableStateOf(SessionManager.isLoggedIn())
     }
     var message by remember { mutableStateOf("") }
+    var signUpMode by remember { mutableStateOf(false) }
     var selectedConversationId by remember {
         mutableStateOf<Int?>(null)
     }
@@ -124,6 +149,32 @@ fun LoginScreen() {
         }
     }
     CallHost()
+
+    // Message alerts: a socket while signed in, the notification permission on Android 13+,
+    // and opening the chat a notification pointed to.
+    val notificationPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { }
+    LaunchedEffect(isAuthenticated) {
+        if (isAuthenticated) {
+            MessageAlerts.connect()
+            val context = activity ?: return@LaunchedEffect
+            if (!MessageAlerts.canNotify(context) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        } else {
+            MessageAlerts.disconnect()
+        }
+    }
+    val pendingChat by PendingOpen.conversationId.collectAsState()
+    LaunchedEffect(pendingChat, isAuthenticated) {
+        val id = pendingChat ?: return@LaunchedEffect
+        if (!isAuthenticated) return@LaunchedEffect
+        val conversation = runCatching { ApiClient.service.getConversation(id).body() }.getOrNull()
+        selectedConversationName = conversation?.displayTitle.orEmpty()
+        selectedConversationId = id
+        PendingOpen.conversationId.value = null
+    }
     if (isAuthenticated && needsKeyRestore) {
         E2eeRestoreDialog(onFinished = { needsKeyRestore = false })
     }
@@ -201,7 +252,7 @@ fun LoginScreen() {
                     modifier = Modifier.padding(24.dp)
                 ) {
 
-                    Text(
+                    if (!signUpMode || isAuthenticated) Text(
                         text = if (isAuthenticated) {
                             t(R.string.welcome_back)
                         } else {
@@ -213,7 +264,7 @@ fun LoginScreen() {
 
                     Spacer(modifier = Modifier.height(8.dp))
 
-                    Text(
+                    if (!signUpMode || isAuthenticated) Text(
                         text = if (isAuthenticated) {
                             t(R.string.connected_msg)
                         } else {
@@ -222,7 +273,23 @@ fun LoginScreen() {
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
-                    if (!isAuthenticated) {
+                    if (!isAuthenticated && signUpMode) {
+                        Spacer(modifier = Modifier.height(16.dp))
+                        SignUpSection(
+                            onCreated = { createdUsername ->
+                                username = createdUsername
+                                password = ""
+                                signUpMode = false
+                                message = t(R.string.account_created)
+                            },
+                            onBackToSignIn = {
+                                signUpMode = false
+                                message = ""
+                            }
+                        )
+                    }
+
+                    if (!isAuthenticated && !signUpMode) {
 
                         Spacer(modifier = Modifier.height(28.dp))
 
@@ -363,6 +430,24 @@ fun LoginScreen() {
                                 )
                             }
                         }
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                t(R.string.new_to_commonground),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            TextButton(onClick = {
+                                signUpMode = true
+                                message = ""
+                            }) {
+                                Text(t(R.string.create_account))
+                            }
+                        }
                     }
 
                     if (message.isNotBlank()) {
@@ -372,7 +457,8 @@ fun LoginScreen() {
                         Text(
                             text = message,
                             color = if (
-                                message == t(R.string.login_success)
+                                message == t(R.string.login_success) ||
+                                    message == t(R.string.account_created)
                             ) {
                                 MaterialTheme.colorScheme.primary
                             } else {

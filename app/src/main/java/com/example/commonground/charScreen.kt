@@ -47,6 +47,8 @@ import com.example.commonground.core.network.ApiClient
 import com.example.commonground.data.local.MessageLocalStore
 import com.example.commonground.data.local.RoomStyleStore
 import com.example.commonground.e2ee.E2ee
+import com.example.commonground.data.local.StarredStore
+import com.example.commonground.alerts.ActiveChat
 import com.example.commonground.e2ee.EncryptedFileBubble
 import com.example.commonground.e2ee.EncryptedPhotoBubble
 import com.example.commonground.e2ee.EncryptedVoiceBubble
@@ -155,6 +157,11 @@ fun ChatScreen(
 
     // Per-room look (colour and photo), kept on this phone only.
     val context = LocalContext.current
+    var starredIds by remember { mutableStateOf(StarredStore.ids(context)) }
+    DisposableEffect(conversationId) {
+        ActiveChat.conversationId = conversationId
+        onDispose { if (ActiveChat.conversationId == conversationId) ActiveChat.conversationId = null }
+    }
     var roomStyle by remember(conversationId) {
         mutableStateOf(RoomStyleStore.load(context, conversationId))
     }
@@ -787,6 +794,23 @@ fun ChatScreen(
                                     pendingDelete = setOf(msg.id)
                                 },
                                 selectionMode = selectionMode,
+                                starred = message.id in starredIds,
+                                onToggleStar = {
+                                    if (message.id in starredIds) {
+                                        StarredStore.unstar(context, message.id)
+                                    } else {
+                                        StarredStore.star(
+                                            context,
+                                            StarredStore.Starred(
+                                                conversationId = conversationId,
+                                                messageId = message.id,
+                                                conversationName = contactName,
+                                                text = message.body.ifBlank { message.preview ?: message.kind }
+                                            )
+                                        )
+                                    }
+                                    starredIds = StarredStore.ids(context)
+                                },
                                 selected = message.id in selectedIds,
                                 onToggleSelect = {
                                     selectedIds = if (message.id in selectedIds) selectedIds - message.id else selectedIds + message.id
@@ -1163,7 +1187,9 @@ private fun MessageBubble(
     selectionMode: Boolean = false,
     selected: Boolean = false,
     onToggleSelect: () -> Unit = {},
-    onStartSelect: () -> Unit = {}
+    onStartSelect: () -> Unit = {},
+    starred: Boolean = false,
+    onToggleStar: () -> Unit = {}
 ) {
     var showMenu by remember { mutableStateOf(false) }
     val sealed = message.decrypted
@@ -1281,6 +1307,13 @@ private fun MessageBubble(
                 onClick = {
                     showMenu = false
                     onReply(message)
+                }
+            )
+            DropdownMenuItem(
+                text = { Text(if (starred) t(R.string.unstar_message) else t(R.string.star_message)) },
+                onClick = {
+                    showMenu = false
+                    onToggleStar()
                 }
             )
             DropdownMenuItem(
