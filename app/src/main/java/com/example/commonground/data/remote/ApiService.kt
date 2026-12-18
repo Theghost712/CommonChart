@@ -1,5 +1,13 @@
 package com.example.commonground.data.remote
 
+import com.example.commonground.data.remote.model.Conversation
+import com.example.commonground.data.remote.model.CommunityPage
+import com.example.commonground.data.remote.model.Community
+import com.example.commonground.data.remote.model.CommunityChatInfo
+import com.example.commonground.data.remote.model.CommunityMemberItem
+import com.example.commonground.data.remote.model.ChatGroup
+import com.example.commonground.data.remote.model.CreateCommunityRequest
+import com.example.commonground.data.remote.model.CreateGroupRequest
 import com.example.commonground.data.remote.model.MessageItem
 import com.example.commonground.data.remote.model.SendMessageRequest
 import com.example.commonground.data.remote.model.StartCallRequest
@@ -57,6 +65,42 @@ interface ApiService {
 
     @GET("api/v1/conversations/")
     suspend fun getConversations(@Query("search") search: String? = null): Response<ConversationPage>
+
+    @GET("api/v1/conversations/{conversationId}/")
+    suspend fun getConversation(@Path("conversationId") conversationId: Int): Response<Conversation>
+
+    @GET("api/v1/communities/")
+    suspend fun getCommunities(@Query("search") search: String? = null): Response<CommunityPage>
+
+    @POST("api/v1/communities/")
+    suspend fun createCommunity(@Body request: CreateCommunityRequest): Response<Community>
+
+    @GET("api/v1/communities/{communityId}/")
+    suspend fun getCommunity(@Path("communityId") communityId: Int): Response<Community>
+
+    @POST("api/v1/communities/{communityId}/join/")
+    suspend fun joinCommunity(@Path("communityId") communityId: Int): Response<Map<String, @JvmSuppressWildcards Any>>
+
+    @POST("api/v1/communities/{communityId}/leave/")
+    suspend fun leaveCommunity(@Path("communityId") communityId: Int): Response<Map<String, @JvmSuppressWildcards Any>>
+
+    @GET("api/v1/communities/{communityId}/members/")
+    suspend fun getCommunityMembers(@Path("communityId") communityId: Int): Response<List<CommunityMemberItem>>
+
+    @GET("api/v1/communities/{communityId}/chat/")
+    suspend fun getCommunityChat(@Path("communityId") communityId: Int): Response<CommunityChatInfo>
+
+    @POST("api/v1/communities/{communityId}/chat/groups/")
+    suspend fun createCommunityGroup(
+        @Path("communityId") communityId: Int,
+        @Body request: CreateGroupRequest
+    ): Response<ChatGroup>
+
+    @POST("api/v1/communities/{communityId}/chat/groups/{conversationId}/join/")
+    suspend fun joinCommunityGroup(
+        @Path("communityId") communityId: Int,
+        @Path("conversationId") conversationId: Int
+    ): Response<Map<String, @JvmSuppressWildcards Any>>
 
     @GET("api/v1/conversations/{conversationId}/messages/")
     suspend fun getMessages(
