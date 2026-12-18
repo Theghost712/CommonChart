@@ -30,6 +30,13 @@ import com.example.commonground.data.remote.model.TwoFactorStatus
 import com.example.commonground.data.remote.model.PasswordChangeRequest
 import com.example.commonground.data.remote.model.ProfileUpdate
 import com.example.commonground.data.remote.model.ConversationPage
+import com.example.commonground.data.remote.model.ChatUserSearchResponse
+import com.example.commonground.data.remote.model.StartDirectRequest
+import com.example.commonground.data.remote.model.BulkDeleteRequest
+import com.example.commonground.data.remote.model.BulkDeleteResponse
+import com.example.commonground.data.remote.model.DeleteChatRequest
+import com.example.commonground.data.remote.model.DisappearingRequest
+import com.example.commonground.data.remote.model.DisappearingResponse
 import com.example.commonground.data.remote.model.CsrfResponse
 import com.example.commonground.data.remote.model.LoginRequest
 import com.example.commonground.data.remote.model.LoginResponse
@@ -65,6 +72,36 @@ interface ApiService {
 
     @GET("api/v1/conversations/")
     suspend fun getConversations(@Query("search") search: String? = null): Response<ConversationPage>
+
+    @GET("api/v1/messaging/users/")
+    suspend fun searchChatUsers(@Query("q") query: String): Response<ChatUserSearchResponse>
+
+    @POST("api/v1/conversations/start-direct/")
+    suspend fun startDirectConversation(@Body request: StartDirectRequest): Response<Conversation>
+
+    @POST("api/v1/conversations/{conversationId}/clear/")
+    suspend fun clearConversation(@Path("conversationId") conversationId: Int): Response<Map<String, @JvmSuppressWildcards Any>>
+
+    @POST("api/v1/conversations/{conversationId}/messages/bulk-delete/")
+    suspend fun bulkDeleteMessages(
+        @Path("conversationId") conversationId: Int,
+        @Body request: BulkDeleteRequest
+    ): Response<BulkDeleteResponse>
+
+    @POST("api/v1/conversations/{conversationId}/delete/")
+    suspend fun deleteConversation(
+        @Path("conversationId") conversationId: Int,
+        @Body request: DeleteChatRequest
+    ): Response<Map<String, @JvmSuppressWildcards Any>>
+
+    @POST("api/v1/conversations/{conversationId}/disappearing/")
+    suspend fun setDisappearing(
+        @Path("conversationId") conversationId: Int,
+        @Body request: DisappearingRequest
+    ): Response<DisappearingResponse>
+
+    @PUT("api/v1/safety/blocks/{username}/")
+    suspend fun blockUser(@Path("username") username: String): Response<Map<String, @JvmSuppressWildcards Any>>
 
     @GET("api/v1/conversations/{conversationId}/")
     suspend fun getConversation(@Path("conversationId") conversationId: Int): Response<Conversation>

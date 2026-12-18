@@ -59,6 +59,12 @@ import java.util.UUID
 import com.example.commonground.data.remote.model.ChatPoll
 import com.example.commonground.data.remote.model.ChatSocketEvent
 import com.example.commonground.data.remote.model.CreatePollRequest
+import com.example.commonground.data.remote.model.BulkDeleteRequest
+import com.example.commonground.data.remote.model.BulkDeleteResponse
+import com.example.commonground.data.remote.model.Conversation
+import com.example.commonground.data.remote.model.DeleteChatRequest
+import com.example.commonground.data.remote.model.DisappearingRequest
+import com.example.commonground.data.remote.model.DisappearingResponse
 import com.example.commonground.data.remote.model.LocationRequest
 import com.example.commonground.data.remote.model.MessageItem
 import com.example.commonground.data.remote.model.PollVoteRequest
@@ -171,6 +177,18 @@ fun ChatScreen(
     var typingUser by remember { mutableStateOf<String?>(null) }
     var replyingToMessage by remember { mutableStateOf<MessageItem?>(null) }
     val clipboardManager = LocalClipboardManager.current
+
+    // Chat details (type, members, disappearing setting) and the management menu.
+    var conversationInfo by remember { mutableStateOf<Conversation?>(null) }
+    var showMoreMenu by remember { mutableStateOf(false) }
+    var showDisappearing by remember { mutableStateOf(false) }
+    var pendingConfirm by remember { mutableStateOf<ChatConfirm?>(null) }
+    var actionBusy by remember { mutableStateOf(false) }
+    // Multi-select: long-press a message, or pick "Select messages", then choose messages to delete.
+    var selectionMode by remember { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf<Set<Int>>(emptySet()) }
+    // The message ids waiting for a "delete for me / everyone" choice.
+    var pendingDelete by remember { mutableStateOf<Set<Int>?>(null) }
 
     DisposableEffect(Unit) {
         onDispose { voiceRecorder.cancel() }
@@ -409,6 +427,99 @@ fun ChatScreen(
         }
     }
 
+    val isGroup = conversationInfo?.conversationType == "group"
+    val managedByCommunity = conversationInfo?.let { it.community != null || it.isAnnouncement } ?: false
+    val isOwner = conversationInfo?.members?.firstOrNull { it.user?.username == currentUsername }?.role == "owner"
+    val otherUser = if (isGroup) null else conversationInfo?.otherUser
+    val otherName = otherUser?.let { it.displayName.ifBlank { it.username } }
+
+    /** Empties this phone's copy of the chat. The server copy is untouched. */
+    fun wipeLocalHistory() {
+        messages = emptyList()
+        MessageLocalStore.saveMessages(context, conversationId, emptyList())
+    }
+
+    /** Runs one chat-management request. On success [onDone] gets the response body; failures show in the error line. */
+    fun <T> manage(request: suspend () -> retrofit2.Response<T>, onDone: (T?) -> Unit) {
+        scope.launch {
+            actionBusy = true
+            errorMessage = ""
+            try {
+                val response = request()
+                if (response.isSuccessful) {
+                    onDone(response.body())
+                } else {
+                    errorMessage = t(R.string.chat_action_failed, response.code().toString())
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                errorMessage = e.message ?: t(R.string.connection_error)
+            } finally {
+                actionBusy = false
+            }
+        }
+    }
+
+    fun runConfirmed(action: ChatConfirm) {
+        when (action) {
+            ChatConfirm.CLEAR -> manage({ ApiClient.service.clearConversation(conversationId) }) {
+                wipeLocalHistory()
+            }
+            ChatConfirm.BLOCK -> otherUser?.username?.let { username ->
+                manage({ ApiClient.service.blockUser(username) }) { onBack() }
+            }
+            ChatConfirm.DELETE_CHAT -> manage({
+                ApiClient.service.deleteConversation(conversationId, DeleteChatRequest(exit = false))
+            }) {
+                wipeLocalHistory()
+                onBack()
+            }
+            ChatConfirm.EXIT_GROUP -> manage({
+                ApiClient.service.deleteConversation(conversationId, DeleteChatRequest(exit = true))
+            }) { onBack() }
+            ChatConfirm.DELETE_GROUP -> manage({
+                ApiClient.service.deleteConversation(conversationId, DeleteChatRequest(exit = false))
+            }) {
+                wipeLocalHistory()
+                onBack()
+            }
+            ChatConfirm.DELETE_AND_EXIT -> manage({
+                ApiClient.service.deleteConversation(conversationId, DeleteChatRequest(exit = true))
+            }) {
+                wipeLocalHistory()
+                onBack()
+            }
+        }
+    }
+
+    /** Deletes the chosen messages: unsent ones show as deleted, hidden ones leave this phone's list. */
+    fun deleteMessages(ids: Set<Int>, forEveryone: Boolean) {
+        manage({
+            ApiClient.service.bulkDeleteMessages(conversationId, BulkDeleteRequest(ids.toList(), forEveryone))
+        }) { result: BulkDeleteResponse? ->
+            val hidden = result?.hidden.orEmpty().toSet()
+            val unsent = result?.unsent.orEmpty().toSet()
+            messages = messages.mapNotNull { message ->
+                when (message.id) {
+                    in hidden -> null
+                    in unsent -> message.copy(isDeleted = true, body = "", mediaUrl = null)
+                    else -> message
+                }
+            }
+            MessageLocalStore.saveMessages(context, conversationId, messages)
+            selectionMode = false
+            selectedIds = emptySet()
+        }
+    }
+
+    fun setDisappearing(seconds: Int) {
+        manage({ ApiClient.service.setDisappearing(conversationId, DisappearingRequest(seconds)) }) { result: DisappearingResponse? ->
+            conversationInfo = conversationInfo?.copy(disappearSeconds = result?.disappearSeconds ?: seconds)
+            showDisappearing = false
+        }
+    }
+
     // Shows the elapsed time, and stops by itself at the server's length limit.
     LaunchedEffect(isRecording) {
         while (isRecording) {
@@ -422,6 +533,11 @@ fun ChatScreen(
     }
 
     BackHandler(onBack = onBack)
+    // While selecting, Back cancels the selection instead of leaving the chat.
+    BackHandler(enabled = selectionMode) {
+        selectionMode = false
+        selectedIds = emptySet()
+    }
 
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) {
@@ -442,7 +558,10 @@ fun ChatScreen(
         try {
             // Get this chat's key first, so encrypted history can be opened.
             E2ee.prepareChat(conversationId)
-            ApiClient.service.getConversation(conversationId).body()?.let { canPost = it.canPost }
+            ApiClient.service.getConversation(conversationId).body()?.let {
+                canPost = it.canPost
+                conversationInfo = it
+            }
             val response = ApiClient.service.getMessages(conversationId)
             if (response.isSuccessful) {
                 val fetched = (response.body() ?: emptyList()).map { revealMessage(conversationId, it) }
@@ -518,25 +637,70 @@ fun ChatScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text(contactName) },
-                navigationIcon = {
-                    TextButton(onClick = onBack) {
-                        Text(t(R.string.back))
+            if (selectionMode) {
+                val visibleIds = messages.filter { it.decrypted?.type != "poll_vote" }.map { it.id }.toSet()
+                TopAppBar(
+                    title = { Text(t(R.string.chat_selected_count, selectedIds.size)) },
+                    navigationIcon = {
+                        TextButton(onClick = {
+                            selectionMode = false
+                            selectedIds = emptySet()
+                        }) {
+                            Text(t(R.string.cancel))
+                        }
+                    },
+                    actions = {
+                        TextButton(onClick = { selectedIds = visibleIds }) {
+                            Text(t(R.string.chat_select_all))
+                        }
+                        TextButton(
+                            enabled = selectedIds.isNotEmpty(),
+                            onClick = { pendingDelete = selectedIds }
+                        ) {
+                            Text(t(R.string.delete))
+                        }
                     }
-                },
-                actions = {
-                    TextButton(onClick = { CallManager.requestStart(conversationId, video = false) }) {
-                        Text(t(R.string.call))
+                )
+            } else {
+                TopAppBar(
+                    title = { Text(contactName) },
+                    navigationIcon = {
+                        TextButton(onClick = onBack) {
+                            Text(t(R.string.back))
+                        }
+                    },
+                    actions = {
+                        TextButton(onClick = { CallManager.requestStart(conversationId, video = false) }) {
+                            Text(t(R.string.call))
+                        }
+                        TextButton(onClick = { CallManager.requestStart(conversationId, video = true) }) {
+                            Text(t(R.string.video))
+                        }
+                        TextButton(onClick = { showStyleSheet = true }) {
+                            Text(t(R.string.style))
+                        }
+                        Box {
+                            TextButton(onClick = { showMoreMenu = true }) {
+                                Text("⋮")
+                            }
+                            ChatMoreMenu(
+                                expanded = showMoreMenu,
+                                onDismiss = { showMoreMenu = false },
+                                isGroup = isGroup,
+                                isOwner = isOwner,
+                                otherName = otherName,
+                                showLeaveActions = !managedByCommunity,
+                                onSelect = {
+                                    selectionMode = true
+                                    selectedIds = emptySet()
+                                },
+                                onDisappearing = { showDisappearing = true },
+                                onConfirm = { pendingConfirm = it }
+                            )
+                        }
                     }
-                    TextButton(onClick = { CallManager.requestStart(conversationId, video = true) }) {
-                        Text(t(R.string.video))
-                    }
-                    TextButton(onClick = { showStyleSheet = true }) {
-                        Text(t(R.string.style))
-                    }
-                }
-            )
+                )
+            }
         }
     ) { padding ->
 
@@ -620,7 +784,16 @@ fun ChatScreen(
                                     replyingToMessage = msg
                                 },
                                 onDelete = { msg ->
-                                    messages = messages.filter { it.id != msg.id }
+                                    pendingDelete = setOf(msg.id)
+                                },
+                                selectionMode = selectionMode,
+                                selected = message.id in selectedIds,
+                                onToggleSelect = {
+                                    selectedIds = if (message.id in selectedIds) selectedIds - message.id else selectedIds + message.id
+                                },
+                                onStartSelect = {
+                                    selectionMode = true
+                                    selectedIds = setOf(message.id)
                                 }
                             )
                         }
@@ -874,6 +1047,46 @@ fun ChatScreen(
         }
     }
 
+    if (showDisappearing) {
+        DisappearingDialog(
+            current = conversationInfo?.disappearSeconds ?: 0,
+            onPick = { seconds -> setDisappearing(seconds) },
+            onDismiss = { showDisappearing = false }
+        )
+    }
+
+    pendingConfirm?.let { action ->
+        ChatConfirmDialog(
+            action = action,
+            name = otherName ?: "",
+            onConfirm = {
+                pendingConfirm = null
+                runConfirmed(action)
+            },
+            onDismiss = { pendingConfirm = null }
+        )
+    }
+
+    pendingDelete?.let { ids ->
+        val chosen = messages.filter { it.id in ids }
+        // "For everyone" only works on messages you sent that aren't already unsent.
+        val canDeleteForEveryone = chosen.isNotEmpty() &&
+            chosen.all { it.senderUsername == currentUsername && !it.isDeleted }
+        DeleteMessagesDialog(
+            count = ids.size,
+            canDeleteForEveryone = canDeleteForEveryone,
+            onForMe = {
+                pendingDelete = null
+                deleteMessages(ids, forEveryone = false)
+            },
+            onForEveryone = {
+                pendingDelete = null
+                deleteMessages(ids, forEveryone = true)
+            },
+            onDismiss = { pendingDelete = null }
+        )
+    }
+
     if (showStyleSheet) {
         RoomStyleSheet(
             style = roomStyle,
@@ -946,15 +1159,23 @@ private fun MessageBubble(
     onPollOption: (Int) -> Unit,
     onCopy: (String) -> Unit = {},
     onReply: (MessageItem) -> Unit = {},
-    onDelete: (MessageItem) -> Unit = {}
+    onDelete: (MessageItem) -> Unit = {},
+    selectionMode: Boolean = false,
+    selected: Boolean = false,
+    onToggleSelect: () -> Unit = {},
+    onStartSelect: () -> Unit = {}
 ) {
     var showMenu by remember { mutableStateOf(false) }
     val sealed = message.decrypted
     Box {
         Row(
             modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start
         ) {
+            if (selectionMode) {
+                Checkbox(checked = selected, onCheckedChange = { onToggleSelect() })
+            }
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = if (isMine) {
@@ -966,8 +1187,8 @@ private fun MessageBubble(
                     .padding(vertical = 4.dp)
                     .widthIn(max = 280.dp)
                     .combinedClickable(
-                        onClick = {},
-                        onLongClick = { showMenu = true }
+                        onClick = { if (selectionMode) onToggleSelect() },
+                        onLongClick = { if (selectionMode) onToggleSelect() else showMenu = true }
                     )
             ) {
                 Row(
@@ -1060,6 +1281,13 @@ private fun MessageBubble(
                 onClick = {
                     showMenu = false
                     onReply(message)
+                }
+            )
+            DropdownMenuItem(
+                text = { Text(t(R.string.chat_select_message)) },
+                onClick = {
+                    showMenu = false
+                    onStartSelect()
                 }
             )
             DropdownMenuItem(
