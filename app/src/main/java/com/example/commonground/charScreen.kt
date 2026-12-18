@@ -137,6 +137,8 @@ fun ChatScreen(
     var errorMessage by remember { mutableStateOf("") }
     var isLoading by remember { mutableStateOf(true) }
     var isSending by remember { mutableStateOf(false) }
+    // False in a community announcement chat for members who are not owners or admins: they read, not post.
+    var canPost by remember { mutableStateOf(true) }
     // Set when no device on this phone has the chat key; shows the button that starts a new key.
     var needsNewKey by remember { mutableStateOf(false) }
     // Increment to reload the history (used by the Retry button).
@@ -440,6 +442,7 @@ fun ChatScreen(
         try {
             // Get this chat's key first, so encrypted history can be opened.
             E2ee.prepareChat(conversationId)
+            ApiClient.service.getConversation(conversationId).body()?.let { canPost = it.canPost }
             val response = ApiClient.service.getMessages(conversationId)
             if (response.isSuccessful) {
                 val fetched = (response.body() ?: emptyList()).map { revealMessage(conversationId, it) }
@@ -700,6 +703,7 @@ fun ChatScreen(
                     }
                 }
 
+                if (canPost) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -857,6 +861,14 @@ fun ChatScreen(
                             Text(t(R.string.send))
                         }
                     }
+                }
+                } else {
+                    Text(
+                        text = t(R.string.chat_readonly),
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.fillMaxWidth().padding(12.dp)
+                    )
                 }
             }
         }

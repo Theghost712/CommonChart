@@ -100,6 +100,7 @@ fun HomeScreen(
                     "Home" to "⌂",
                     "Calls" to "📞",
                     "Chats" to "✉",
+                    "Communities" to "◎",
                     "Notifications" to "♧",
                     "Profile" to "●"
                 )
@@ -434,6 +435,8 @@ fun HomeScreen(
                         }
                     }
                 }
+            } else if (selectedTab == "Communities") {
+                CommunitiesTab(onOpenConversation = onOpenConversation)
             } else if (selectedTab == "Profile") {
                 ProfileScreen(onLogout = onLogout)
             } else {
@@ -471,6 +474,7 @@ private fun tabLabel(id: String): String = when (id) {
     "Home" -> t(R.string.tab_home)
     "Calls" -> t(R.string.tab_calls)
     "Chats" -> t(R.string.tab_chats)
+    "Communities" -> t(R.string.tab_communities)
     "Notifications" -> t(R.string.tab_notifications)
     "Profile" -> t(R.string.tab_profile)
     else -> id

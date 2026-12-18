@@ -31,7 +31,14 @@ data class Conversation(
     val members: List<ConversationMember> = emptyList(),
 
     @SerializedName("updated_at")
-    val updatedAt: String? = null
+    val updatedAt: String? = null,
+
+    /** Community chats: the announcement chat, where only community admins can post. */
+    @SerializedName("is_announcement")
+    val isAnnouncement: Boolean = false,
+    @SerializedName("can_post")
+    val canPost: Boolean = true,
+    val community: Int? = null
 )
 
 data class ChatMessage(
