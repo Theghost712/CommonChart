@@ -336,6 +336,7 @@ private fun SettingsEditProfilePage(
     var language by remember(p) { mutableStateOf(p.preferredLanguage) }
     var interests by remember(p) { mutableStateOf(p.interests) }
     var website by remember(p) { mutableStateOf(p.website) }
+    var phone by remember(p) { mutableStateOf(p.phoneNumber) }
     var avatarUrl by remember(p) { mutableStateOf(p.avatarUrl) }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
@@ -370,7 +371,8 @@ private fun SettingsEditProfilePage(
                         avatarUrl = avatarUrl.trim(),
                         website = website.trim(),
                         isPrivate = p.isPrivate,
-                        discoverableByContacts = p.discoverableByContacts
+                        discoverableByContacts = p.discoverableByContacts,
+                        phoneNumber = phone.trim().takeIf { it != p.phoneNumber }
                     )
                 )
                 val body = response.body()
@@ -405,6 +407,8 @@ private fun SettingsEditProfilePage(
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SettingsField(t(R.string.first_name), firstName) { firstName = it }
                 SettingsField(t(R.string.last_name), lastName) { lastName = it }
+                SettingsField(t(R.string.phone_number), phone, keyboard = KeyboardType.Phone) { phone = it }
+                Text(t(R.string.phone_hint), color = Color(0xFF85859A), fontSize = 12.sp)
                 SettingsField(t(R.string.about_count, bio.length, BIO_MAX), bio, singleLine = false) { bio = it }
                 SettingsField(t(R.string.country), country) { country = it }
                 SettingsField(t(R.string.interests), interests) { interests = it }

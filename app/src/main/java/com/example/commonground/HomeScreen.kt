@@ -22,6 +22,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.commonground.core.network.ApiClient
+import android.widget.Toast
+import com.example.commonground.alerts.ChatUpdates
+import androidx.compose.runtime.collectAsState
+import java.time.OffsetDateTime
+import java.time.format.DateTimeParseException
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.CancellationException
 import com.example.commonground.data.remote.model.Conversation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -44,6 +51,8 @@ fun HomeScreen(
     var selectedTab by remember { mutableStateOf("Chats") }
 
     val scope = rememberCoroutineScope()
+    val homeContext = LocalContext.current
+    var messagesTool by remember { mutableStateOf<MessagesTool?>(null) }
 
     suspend fun loadConversations(query: String = "") {
         isLoading = true
@@ -71,6 +80,12 @@ fun HomeScreen(
         loadConversations()
     }
 
+    // A new message arrived: reload so unread counts and previews are current.
+    val chatVersion by ChatUpdates.version.collectAsState()
+    LaunchedEffect(chatVersion) {
+        if (chatVersion > 0) loadConversations(search)
+    }
+
     // Search runs on the server across all chats, a short pause after typing stops.
     LaunchedEffect(search) {
         delay(300)
@@ -87,10 +102,55 @@ fun HomeScreen(
         }
 
         matchesSearch && matchesFilter
+    }.sortedByDescending { arrivalMillis(it) }
+
+    var showFindContacts by remember { mutableStateOf(false) }
+    if (showFindContacts) {
+        FindContactsDialog(
+            onOpenConversation = { conversationId, title ->
+                showFindContacts = false
+                onOpenConversation(conversationId, title)
+            },
+            onDismiss = { showFindContacts = false }
+        )
+    }
+
+    messagesTool?.let { tool ->
+        when (tool) {
+            MessagesTool.NEW_GROUP -> NewGroupScreen(
+                onBack = { messagesTool = null },
+                onCreated = { conversationId, title ->
+                    messagesTool = null
+                    onOpenConversation(conversationId, title)
+                }
+            )
+            MessagesTool.BROADCAST -> BroadcastScreen(onBack = { messagesTool = null })
+            MessagesTool.LINKED_DEVICES -> LinkedDevicesScreen(onBack = { messagesTool = null })
+            MessagesTool.STARRED -> StarredScreen(
+                onBack = { messagesTool = null },
+                onOpen = { conversationId, name ->
+                    messagesTool = null
+                    onOpenConversation(conversationId, name)
+                }
+            )
+            MessagesTool.EVENTS -> EventsScreen(onBack = { messagesTool = null })
+        }
+        return
     }
 
     Scaffold(
         containerColor = PageBackground,
+        floatingActionButton = {
+            if (selectedTab == "Chats") {
+                ExtendedFloatingActionButton(
+                    onClick = { showFindContacts = true },
+                    containerColor = Purple,
+                    contentColor = Color.White,
+                    icon = { Text("👥") },
+                    text = { Text(t(R.string.find_in_contacts)) }
+                )
+            }
+        },
         bottomBar = {
             NavigationBar(
                 containerColor = Color.White,
@@ -210,8 +270,33 @@ fun HomeScreen(
                             )
                         }
 
-                        TextButton(onClick = onLogout) {
-                            Text(t(R.string.logout), color = Purple)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (selectedTab == "Chats") {
+                                MessagesOverflowMenu(onSelect = { action ->
+                                    when (action) {
+                                        MessagesMenuAction.NEW_GROUP -> messagesTool = MessagesTool.NEW_GROUP
+                                        MessagesMenuAction.BROADCAST -> messagesTool = MessagesTool.BROADCAST
+                                        MessagesMenuAction.LINKED_DEVICES -> messagesTool = MessagesTool.LINKED_DEVICES
+                                        MessagesMenuAction.STARRED -> messagesTool = MessagesTool.STARRED
+                                        MessagesMenuAction.EVENTS -> messagesTool = MessagesTool.EVENTS
+                                        MessagesMenuAction.SETTINGS -> selectedTab = "Profile"
+                                        MessagesMenuAction.READ_ALL -> scope.launch {
+                                            try {
+                                                val page = ApiClient.service.getConversations().body()
+                                                var count = 0
+                                                page?.results.orEmpty().filter { it.unreadCount > 0 }.forEach { chat ->
+                                                    if (ApiClient.service.markConversationRead(chat.id).isSuccessful) count++
+                                                }
+                                                Toast.makeText(homeContext, t(R.string.read_all_done, count), Toast.LENGTH_SHORT).show()
+                                            } catch (e: CancellationException) {
+                                                throw e
+                                            } catch (e: Exception) {
+                                                Toast.makeText(homeContext, t(R.string.read_all_failed), Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                    }
+                                })
+                            }
                         }
                     }
 
@@ -246,7 +331,7 @@ fun HomeScreen(
 
                     Spacer(Modifier.height(20.dp))
 
-                    NewChatSection(onOpenConversation = onOpenConversation)
+                    NewChatSection(query = search, onOpenConversation = onOpenConversation)
 
                     Spacer(Modifier.height(12.dp))
 
@@ -462,10 +547,6 @@ fun HomeScreen(
                             t(R.string.section_soon),
                             color = MutedText
                         )
-                        Spacer(Modifier.height(20.dp))
-                        TextButton(onClick = onLogout) {
-                            Text(t(R.string.sign_out))
-                        }
                     }
                 }
             }
@@ -490,6 +571,16 @@ private fun filterLabel(id: String): String = when (id) {
     "Unread" -> t(R.string.filter_unread)
     "Groups" -> t(R.string.filter_groups)
     else -> id
+}
+
+/** When the latest message in a chat arrived (falls back to the chat's last update). Used to order the list. */
+private fun arrivalMillis(conversation: Conversation): Long {
+    val iso = conversation.lastMessage?.createdAt ?: conversation.updatedAt ?: return 0L
+    return try {
+        OffsetDateTime.parse(iso).toInstant().toEpochMilli()
+    } catch (e: DateTimeParseException) {
+        0L
+    }
 }
 
 /**

@@ -17,7 +17,9 @@ data class UserProfile(
     @SerializedName("avatar_url") val avatarUrl: String = "",
     val website: String = "",
     @SerializedName("is_private") val isPrivate: Boolean = false,
-    @SerializedName("discoverable_by_contacts") val discoverableByContacts: Boolean = false
+    @SerializedName("discoverable_by_contacts") val discoverableByContacts: Boolean = false,
+    @SerializedName("phone_number") val phoneNumber: String = "",
+    @SerializedName("invite_link") val inviteLink: String = ""
 )
 
 /** Fields the user can change. Sent as a PATCH, so only these fields are updated. */
@@ -31,7 +33,9 @@ data class ProfileUpdate(
     @SerializedName("avatar_url") val avatarUrl: String,
     val website: String,
     @SerializedName("is_private") val isPrivate: Boolean,
-    @SerializedName("discoverable_by_contacts") val discoverableByContacts: Boolean
+    @SerializedName("discoverable_by_contacts") val discoverableByContacts: Boolean,
+    /** Only sent when the phone number changes; null is left out of the request. */
+    @SerializedName("phone_number") val phoneNumber: String? = null
 )
 
 /** Notification switches, from /api/v1/notifications/preferences/. */

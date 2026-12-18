@@ -1,5 +1,8 @@
 package com.example.commonground.data.remote
 
+import com.example.commonground.data.remote.model.RegisterRequest
+import com.example.commonground.data.remote.model.CreateGroupRequest
+import com.example.commonground.data.remote.model.LinkedDevice
 import com.example.commonground.data.remote.model.Conversation
 import com.example.commonground.data.remote.model.CommunityPage
 import com.example.commonground.data.remote.model.Community
@@ -7,7 +10,6 @@ import com.example.commonground.data.remote.model.CommunityChatInfo
 import com.example.commonground.data.remote.model.CommunityMemberItem
 import com.example.commonground.data.remote.model.ChatGroup
 import com.example.commonground.data.remote.model.CreateCommunityRequest
-import com.example.commonground.data.remote.model.CreateGroupRequest
 import com.example.commonground.data.remote.model.MessageItem
 import com.example.commonground.data.remote.model.SendMessageRequest
 import com.example.commonground.data.remote.model.StartCallRequest
@@ -37,6 +39,8 @@ import com.example.commonground.data.remote.model.BulkDeleteResponse
 import com.example.commonground.data.remote.model.DeleteChatRequest
 import com.example.commonground.data.remote.model.DisappearingRequest
 import com.example.commonground.data.remote.model.DisappearingResponse
+import com.example.commonground.data.remote.model.ContactMatchRequest
+import com.example.commonground.data.remote.model.ContactMatchResponse
 import com.example.commonground.data.remote.model.CsrfResponse
 import com.example.commonground.data.remote.model.LoginRequest
 import com.example.commonground.data.remote.model.LoginResponse
@@ -56,6 +60,7 @@ import retrofit2.http.Header
 import retrofit2.http.POST
 import retrofit2.http.Multipart
 import retrofit2.http.Part
+import retrofit2.http.DELETE
 import okhttp3.MultipartBody
 import okhttp3.RequestBody
 
@@ -63,6 +68,12 @@ interface ApiService {
 
     @GET("api/v1/auth/csrf/")
     suspend fun getCsrfToken(): CsrfResponse
+
+    @POST("api/v1/auth/register/")
+    suspend fun register(
+        @Header("X-CSRFToken") csrfToken: String,
+        @Body request: RegisterRequest
+    ): Response<Map<String, Any>>
 
     @POST("api/v1/auth/token/")
     suspend fun login(
@@ -75,6 +86,10 @@ interface ApiService {
 
     @GET("api/v1/messaging/users/")
     suspend fun searchChatUsers(@Query("q") query: String): Response<ChatUserSearchResponse>
+
+    /** Creates a group chat with the given members. The creator becomes its owner. */
+    @POST("api/v1/conversations/")
+    suspend fun createGroup(@Body request: CreateGroupRequest): Response<Conversation>
 
     @POST("api/v1/conversations/start-direct/")
     suspend fun startDirectConversation(@Body request: StartDirectRequest): Response<Conversation>
@@ -99,6 +114,9 @@ interface ApiService {
         @Path("conversationId") conversationId: Int,
         @Body request: DisappearingRequest
     ): Response<DisappearingResponse>
+
+    @POST("api/v1/people/contacts/match/")
+    suspend fun matchContacts(@Body request: ContactMatchRequest): Response<ContactMatchResponse>
 
     @PUT("api/v1/safety/blocks/{username}/")
     suspend fun blockUser(@Path("username") username: String): Response<Map<String, @JvmSuppressWildcards Any>>
@@ -263,6 +281,13 @@ interface ApiService {
         @Header("X-CSRFToken") csrfToken: String,
         @Body body: PasswordChangeRequest
     ): Response<Map<String, Any>>
+
+    @GET("api/v1/e2ee/devices/")
+    suspend fun getMyDevices(): Response<List<LinkedDevice>>
+
+    /** Unlinks one of my devices so it stops receiving chat keys. */
+    @DELETE("api/v1/e2ee/devices/")
+    suspend fun unlinkDevice(@Query("device_id") deviceId: String): Response<Unit>
 
     @PUT("api/v1/e2ee/devices/")
     suspend fun registerE2eeDevice(@Body body: E2eeDeviceRequest): Response<Map<String, Any>>
