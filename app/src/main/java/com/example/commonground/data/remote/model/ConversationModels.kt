@@ -33,6 +33,10 @@ data class Conversation(
     @SerializedName("updated_at")
     val updatedAt: String? = null,
 
+    /** Disappearing messages: seconds before new messages vanish (0 = off). */
+    @SerializedName("disappear_seconds")
+    val disappearSeconds: Int = 0,
+
     /** Community chats: the announcement chat, where only community admins can post. */
     @SerializedName("is_announcement")
     val isAnnouncement: Boolean = false,
