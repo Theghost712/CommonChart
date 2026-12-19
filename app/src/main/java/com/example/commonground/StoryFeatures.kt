@@ -152,6 +152,11 @@ internal fun AudioClip(source: Uri?, title: String, durationMs: Int, onDark: Boo
     }
 }
 
+/** The recorder constructor that takes a Context only exists from Android 12. */
+@Suppress("DEPRECATION")
+private fun newRecorder(context: Context): MediaRecorder =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) MediaRecorder(context) else MediaRecorder()
+
 /** Hold the big button to record; slide left to throw the recording away; let go to keep it. */
 @Composable
 internal fun VoiceRecorder(onRecorded: (Uri, Int) -> Unit) {
@@ -198,7 +203,7 @@ internal fun VoiceRecorder(onRecorded: (Uri, Int) -> Unit) {
         note = ""
         file.delete()
         val created = try {
-            MediaRecorder(context).apply {
+            newRecorder(context).apply {
                 setAudioSource(MediaRecorder.AudioSource.MIC)
                 setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
                 setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
