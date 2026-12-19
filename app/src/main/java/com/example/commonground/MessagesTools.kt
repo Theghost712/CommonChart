@@ -374,7 +374,7 @@ fun LinkedDevicesScreen(onBack: () -> Unit) {
                                 fontWeight = FontWeight.Bold,
                                 color = ToolDark
                             )
-                            Text("ID ${device.deviceId.take(8)}…", color = ToolMuted, fontSize = 12.sp)
+                            Text(t(R.string.device_id_label, device.deviceId.take(8)), color = ToolMuted, fontSize = 12.sp)
                         }
                         if (!isThis) {
                             OutlinedButton(onClick = { toUnlink = device }) {

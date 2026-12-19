@@ -831,7 +831,7 @@ private fun SettingsNotificationsPage(
 
         SettingsGroup {
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                Text("Alerts", color = MutedColor, fontSize = 13.sp, modifier = Modifier.padding(vertical = 6.dp))
+                Text(t(R.string.settings_alerts), color = MutedColor, fontSize = 13.sp, modifier = Modifier.padding(vertical = 6.dp))
                 SettingsToggle(t(R.string.messages), t(R.string.notif_messages_desc), prefs.messagesEnabled, !busy) {
                     change(prefs.copy(messagesEnabled = it))
                 }

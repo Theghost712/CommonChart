@@ -2,6 +2,7 @@ package com.example.commonground.i18n
 
 import android.content.Context
 import android.content.res.Configuration
+import android.content.res.Resources
 import androidx.annotation.StringRes
 import java.util.Locale
 
@@ -26,8 +27,11 @@ object Strings {
 
     /** The saved language code, or English if none is saved or it isn't supported. */
     fun current(context: Context): String {
-        val saved = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, ENGLISH)
-        return saved?.takeIf { it in SUPPORTED } ?: ENGLISH
+        val saved = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null)
+        if (saved != null) return saved.takeIf { it in SUPPORTED } ?: ENGLISH
+        // First launch, nothing chosen yet: follow the phone's language when we fully support it.
+        val device = Resources.getSystem().configuration.locales[0].language
+        return if (device in SUPPORTED) device else ENGLISH
     }
 
     /** Returns the saved language, or null when nothing is saved yet. */

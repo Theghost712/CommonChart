@@ -715,4 +715,6 @@
     <string name="notif_preview_title">Onyesha dondoo la ujumbe</string>
     <string name="notif_preview_desc">Onyesha mtumaji na ujumbe kwenye arifa. Ukizima, arifa inaonyesha \"Ujumbe mpya\" pekee.</string>
     <string name="notif_hidden_body">Ujumbe mpya</string>
+    <string name="settings_alerts">Arifa</string>
+    <string name="device_id_label">Kitambulisho %1$s…</string>
 </resources>

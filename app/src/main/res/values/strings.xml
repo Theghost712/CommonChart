@@ -715,4 +715,6 @@
     <string name="notif_preview_title">Show message preview</string>
     <string name="notif_preview_desc">Show the sender and message in notifications. When off, a notification only says \"New message\".</string>
     <string name="notif_hidden_body">New message</string>
+    <string name="settings_alerts">Alerts</string>
+    <string name="device_id_label">ID %1$s…</string>
 </resources>
