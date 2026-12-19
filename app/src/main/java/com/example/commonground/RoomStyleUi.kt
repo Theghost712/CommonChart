@@ -45,6 +45,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import com.example.commonground.data.local.DEFAULT_ROOM_COLOR
+import com.example.commonground.ui.theme.appIsDark
+import com.example.commonground.ui.theme.ChatBgDark
+import com.example.commonground.ui.theme.ChatBgLight
 import com.example.commonground.data.local.DEFAULT_ROOM_STYLE
 import com.example.commonground.data.local.RoomStyle
 import com.example.commonground.data.local.RoomStyleStore
@@ -193,13 +196,20 @@ fun rememberRoomImage(imageUri: String?): ImageBitmap? {
 /** Draws the room colour, then the picked image with a dark scrim for legibility. */
 @Composable
 fun RoomBackground(color: Int?, image: ImageBitmap?) {
+    // The default room is a flat soft grey (light) / near-black (dark); a chosen colour is kept as is.
+    val isDefault = color == DEFAULT_ROOM_COLOR
+    val base = when {
+        isDefault -> if (appIsDark()) ChatBgDark else ChatBgLight
+        color != null -> Color(color)
+        else -> MaterialTheme.colorScheme.background
+    }
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(color?.let { Color(it) } ?: MaterialTheme.colorScheme.background)
+            .background(base)
     ) {
-        // WhatsApp's default look: a faint doodle pattern over the beige colour.
-        if (image == null && color == DEFAULT_ROOM_COLOR) {
+        // A faint doodle pattern over the default background (it fades out on the dark one).
+        if (image == null && isDefault) {
             WhatsAppDoodles()
         }
         if (image != null) {
@@ -442,7 +452,7 @@ private fun ComposerPreview(style: RoomStyle) {
     }
 }
 
-private val DEFAULT_ROOM_COLOR_COMPOSE = Color(0xFFECE5DD)
+private val DEFAULT_ROOM_COLOR_COMPOSE = ChatBgLight
 
 private val DOODLE_TILE = 96.dp
 

@@ -114,8 +114,8 @@ private val StoryMuted: Color @Composable get() = appMuted
 internal val StoryAccent = Color(0xFF6554D9)
 private val StoryUnseen = Color(0xFF6554D9)
 
-/** WhatsApp green, used only on the Updates tab (rings, add badge, camera and pencil buttons). */
-val UpdatesGreen = Color(0xFF25D366)
+/** The brand purple on the Updates tab (unseen rings, add badge, camera and pencil buttons). */
+val UpdatesGreen = Color(0xFF6554D9)
 private val StorySeen = Color(0xFFC9C9D6)
 
 /** Background colours for text stories; the keys match Story.BACKGROUNDS on the server. */

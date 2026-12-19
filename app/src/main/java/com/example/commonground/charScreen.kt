@@ -66,6 +66,9 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.graphics.Color
+import com.example.commonground.ui.theme.appIsDark
+import com.example.commonground.ui.theme.DarkReadTick
+import com.example.commonground.ui.theme.LightReadTick
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -1764,7 +1767,7 @@ private fun MessageBubble(
                             text = if (delivered) "✓✓" else "✓",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (read) ReadTickColor else MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f),
+                            color = if (read) readTickColor else MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f),
                             modifier = Modifier.align(Alignment.Bottom)
                         )
                     }
@@ -1993,7 +1996,9 @@ private fun ReplyQuote(reply: ReplyRef) {
 }
 
 /** Blue used for the "read" double tick, as in WhatsApp. */
-private val ReadTickColor = Color(0xFF34B7F1)
+/** Two blue ticks were WhatsApp's; the brand uses a deep purple (light mode) that stays
+ *  readable on the light "my" bubble, and a soft lilac on the dark one. */
+private val readTickColor: Color @Composable get() = if (appIsDark()) DarkReadTick else LightReadTick
 
 /** Shown at the top of every chat, like WhatsApp's notice that messages are end-to-end encrypted. */
 @Composable

@@ -13,9 +13,9 @@ fun appIsDark(): Boolean = when (ThemeStore.mode) {
     else -> isSystemInDarkTheme()
 }
 
-// Each value keeps the existing light look and adds a matching dark one.
-val appPage: Color @Composable get() = if (appIsDark()) Color(0xFF111118) else Color(0xFFF7F7FB)
-val appSurface: Color @Composable get() = if (appIsDark()) Color(0xFF1C1C26) else Color.White
-val appTint: Color @Composable get() = if (appIsDark()) Color(0xFF26263A) else Color(0xFFF6F5FB)
-val appInk: Color @Composable get() = if (appIsDark()) Color(0xFFECECF4) else Color(0xFF202033)
-val appMuted: Color @Composable get() = if (appIsDark()) Color(0xFFA3A3B8) else Color(0xFF85859A)
+// The appearance palette: brand purple with calm greys, a light and a dark value each.
+val appPage: Color @Composable get() = if (appIsDark()) DarkPage else LightPage
+val appSurface: Color @Composable get() = if (appIsDark()) DarkSurface else LightSurface
+val appTint: Color @Composable get() = if (appIsDark()) DarkAccentSoft else LightAccentSoft
+val appInk: Color @Composable get() = if (appIsDark()) DarkInk else LightInk
+val appMuted: Color @Composable get() = if (appIsDark()) DarkGreyText else LightGreyText
