@@ -29,7 +29,6 @@ data class PersonPresence(val status: String, val lastSeen: String?)
  */
 object PresenceTracker {
     private const val TAG = "PresenceTracker"
-    private const val RECONNECT_DELAY_MS = 3_000L
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var socketJob: kotlinx.coroutines.Job? = null
@@ -41,10 +40,12 @@ object PresenceTracker {
     fun connect() {
         if (socketJob != null) return
         socketJob = scope.launch {
+            val backoff = com.example.commonground.core.network.Backoff()
             while (isActive) {
+                val openedAt = System.currentTimeMillis()
                 openSocket()
                 if (!isActive) break
-                delay(RECONNECT_DELAY_MS)
+                delay(backoff.nextDelay(System.currentTimeMillis() - openedAt))
             }
         }
     }

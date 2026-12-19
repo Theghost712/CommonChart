@@ -650,4 +650,13 @@
     <string name="message_unreadable_here">🔒 Ujumbe huu hauwezi kufunguliwa kwenye simu hii</string>
     <string name="message_sender_mismatch">⚠ Haikuwezekana kuthibitisha kwamba ujumbe huu umetoka kwa aliyeutuma, kwa hiyo umefichwa.</string>
     <string name="slide_to_cancel_lock">◀ Telezesha kughairi · ▲ Funga</string>
+    <string name="hang_up">Kata simu</string>
+    <string name="ongoing_call">Simu inaendelea</string>
+    <string name="ongoing_group_call">Simu ya kikundi inaendelea</string>
+    <string name="call_tap_to_return">Gusa kurudi kwenye simu</string>
+    <string name="call_channel_incoming">Simu zinazoingia</string>
+    <string name="call_channel_ongoing">Simu zinazoendelea</string>
+    <string name="already_on_call">Tayari uko kwenye simu.</string>
+    <string name="message_sending">Inatuma…</string>
+    <string name="message_failed_tap">Haujatumwa. Gusa kujaribu tena, shikilia kufuta.</string>
 </resources>

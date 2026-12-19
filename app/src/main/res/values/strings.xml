@@ -650,4 +650,13 @@
     <string name="message_unreadable_here">🔒 Can\'t open this message on this phone</string>
     <string name="message_sender_mismatch">⚠ This message couldn\'t be verified as coming from its sender, so it\'s hidden.</string>
     <string name="slide_to_cancel_lock">◀ Slide to cancel · ▲ Lock</string>
+    <string name="hang_up">Hang up</string>
+    <string name="ongoing_call">Ongoing call</string>
+    <string name="ongoing_group_call">Ongoing group call</string>
+    <string name="call_tap_to_return">Tap to return to the call</string>
+    <string name="call_channel_incoming">Incoming calls</string>
+    <string name="call_channel_ongoing">Ongoing calls</string>
+    <string name="already_on_call">You\'re already on a call.</string>
+    <string name="message_sending">Sending…</string>
+    <string name="message_failed_tap">Not sent. Tap to try again, hold to delete.</string>
 </resources>

@@ -84,6 +84,7 @@ import com.example.commonground.e2ee.EncryptedPhotoBubble
 import com.example.commonground.e2ee.EncryptedVoiceBubble
 import com.example.commonground.e2ee.SealedPayload
 import com.example.commonground.e2ee.ReplyRef
+import com.example.commonground.data.local.ChatOutbox
 import com.example.commonground.core.AppVisibility
 import com.example.commonground.e2ee.preparePhotoForChat
 import com.example.commonground.e2ee.uploadEncryptedMedia
@@ -120,7 +121,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 
 private const val TAG = "ChatScreen"
-private const val RECONNECT_DELAY_MS = 3_000L
 
 // Outcomes after which retrying cannot help, so the live connection stops:
 // - 4401 / 4403: the consumer closed the socket (not signed in / not a member).
@@ -255,6 +255,12 @@ fun ChatScreen(
     var typingUser by remember { mutableStateOf<String?>(null) }
     // Messages arrived while the app was in the background: marked read once it is on screen again.
     var pendingRead by remember { mutableStateOf(false) }
+    // Text messages still on their way to the server (shown with a clock, or "not sent").
+    val outbox by ChatOutbox.items.collectAsState()
+    val pendingHere = outbox.filter { it.conversationId == conversationId }
+    LaunchedEffect(conversationId) {
+        ChatOutbox.sent.collect { sent -> if (sent.conversation == conversationId) addMessage(sent) }
+    }
     val appVisible by AppVisibility.visible.collectAsState()
     LaunchedEffect(appVisible, pendingRead) {
         if (appVisible && pendingRead) {
@@ -657,6 +663,14 @@ fun ChatScreen(
             listState.animateScrollToItem(messages.lastIndex)
         }
     }
+    LaunchedEffect(pendingHere.size) {
+        if (pendingHere.isNotEmpty()) {
+            // Wait for the list to lay out the new item, then show it.
+            delay(50)
+            val last = listState.layoutInfo.totalItemsCount - 1
+            if (last >= 0) listState.animateScrollToItem(last)
+        }
+    }
 
     // Load the history, and mark it read once it is on screen.
     LaunchedEffect(conversationId, loadAttempt) {
@@ -722,12 +736,17 @@ fun ChatScreen(
         var typingClear: kotlinx.coroutines.Job? = null
         // After a dropped connection, the history is fetched again so missed messages appear.
         val dropped = java.util.concurrent.atomic.AtomicBoolean(false)
+        val backoff = com.example.commonground.core.network.Backoff()
         while (true) {
+            val openedAt = System.currentTimeMillis()
             val closeCode = openLiveConnection(
                 conversationId,
                 onSocket = { socket ->
                     liveSocket = socket
-                    if (socket != null && dropped.getAndSet(false)) loadAttempt++
+                    if (socket != null && dropped.getAndSet(false)) {
+                        loadAttempt++
+                        ChatOutbox.retryFailed(context, conversationId)
+                    }
                 }
             ) { event ->
                 val incoming = event.message
@@ -781,7 +800,7 @@ fun ChatScreen(
                 break
             }
             dropped.set(true)
-            delay(RECONNECT_DELAY_MS)
+            delay(backoff.nextDelay(System.currentTimeMillis() - openedAt))
         }
     }
 
@@ -958,7 +977,7 @@ fun ChatScreen(
                         }
                     }
 
-                    messages.isEmpty() -> Box(
+                    messages.isEmpty() && pendingHere.isEmpty() -> Box(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth(),
@@ -1025,6 +1044,13 @@ fun ChatScreen(
                                     selectionMode = true
                                     selectedIds = setOf(message.id)
                                 }
+                            )
+                        }
+                        items(pendingHere, key = { "pending-" + it.localId }) { pending ->
+                            PendingBubble(
+                                pending = pending,
+                                onRetry = { ChatOutbox.retry(context, pending.localId) },
+                                onDiscard = { ChatOutbox.discard(pending.localId) }
                             )
                         }
                     }
@@ -1264,17 +1290,12 @@ fun ChatScreen(
                                     if (epoch == null) {
                                         errorMessage = notReadyMessage(); needsNewKey = true
                                     } else {
+                                        // The message shows at once and keeps sending if the chat is left.
                                         val replyRef = replyingToMessage?.let { replyRefOf(it) }
-                                        runSend(t(R.string.send_failed), onSuccess = {
-                                            messageText = ""
-                                            replyingToMessage = null
-                                        }) {
-                                            val ciphertext = E2ee.sealText(conversationId, epoch, textToSend, replyRef)
-                                            ApiClient.service.sendMessage(
-                                                conversationId,
-                                                SendMessageRequest(body = "", encrypted = true, ciphertext = ciphertext, keyEpoch = epoch)
-                                            )
-                                        }
+                                        ChatOutbox.send(context, conversationId, textToSend, replyRef)
+                                        messageText = ""
+                                        replyingToMessage = null
+                                        errorMessage = ""
                                     }
                                 }
                             }
@@ -1847,6 +1868,40 @@ private fun replyRefOf(message: MessageItem): ReplyRef = ReplyRef(
     sender = message.senderDisplayName?.takeIf { it.isNotBlank() } ?: message.senderUsername.orEmpty(),
     preview = replyPreviewOf(message).take(160)
 )
+
+/** A text message still on its way: a clock while sending, a retry hint when it failed. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun PendingBubble(pending: ChatOutbox.PendingText, onRetry: () -> Unit, onDiscard: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.End
+    ) {
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+            modifier = Modifier
+                .padding(vertical = 4.dp)
+                .widthIn(max = 280.dp)
+                .combinedClickable(
+                    onClick = { if (pending.failed) onRetry() },
+                    onLongClick = { if (pending.failed) onDiscard() }
+                )
+        ) {
+            Column {
+                pending.replyTo?.let { ReplyQuote(it) }
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Text(text = pending.text)
+                    Text(
+                        text = if (pending.failed) t(R.string.message_failed_tap) else t(R.string.message_sending),
+                        fontSize = 11.sp,
+                        color = if (pending.failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+}
 
 /** The quoted message at the top of a reply. */
 @Composable

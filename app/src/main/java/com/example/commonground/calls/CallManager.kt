@@ -7,7 +7,9 @@ import com.example.commonground.i18n.Strings.t
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.os.Build
 import android.util.Log
 import android.widget.Toast
 import androidx.core.content.ContextCompat
@@ -67,7 +69,7 @@ import retrofit2.Response as RetrofitResponse
 
 private const val TAG = "CallManager"
 private const val STREAM_ID = "commonground-stream"
-private const val RECONNECT_DELAY_MS = 3_000L
+private const val ICE_RESTART_DELAY_MS = 2_000L
 
 /**
  * One-to-one voice and video calls, matching the backend's calls app.
@@ -129,6 +131,8 @@ object CallManager {
 
     fun init(context: Context) {
         if (!::appContext.isInitialized) appContext = context.applicationContext
+        // Ringing, the incoming-call notification and the ongoing-call service follow the call state.
+        CallSync.start(appContext)
     }
 
     internal fun context(): Context = appContext
@@ -144,7 +148,7 @@ object CallManager {
     /** Start a call from a chat. Permission is asked first. */
     fun requestStart(conversationId: Int, video: Boolean) {
         if (_state.value.phase != Phase.IDLE) {
-            toast("You're already on a call.")
+            toast(t(R.string.already_on_call))
             return
         }
         if (GroupCallManager.isBusy()) {
@@ -229,8 +233,27 @@ object CallManager {
 
     fun toggleSpeaker() {
         val on = !_state.value.speakerOn
-        audioManager()?.isSpeakerphoneOn = on
+        audioManager()?.let { routeToSpeaker(it, on) }
         _state.value = _state.value.copy(speakerOn = on)
+    }
+
+    /**
+     * Speaker on or off. Android 12+ chooses the call's audio device with setCommunicationDevice;
+     * clearing it lets the system pick the earpiece or a connected headset (Bluetooth or wired).
+     */
+    internal fun routeToSpeaker(audio: AudioManager, on: Boolean) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (on) {
+                audio.availableCommunicationDevices
+                    .firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+                    ?.let { audio.setCommunicationDevice(it) }
+            } else {
+                audio.clearCommunicationDevice()
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            audio.isSpeakerphoneOn = on
+        }
     }
 
     fun flipCamera() {
@@ -259,10 +282,12 @@ object CallManager {
     fun connect() {
         if (socketJob != null) return
         socketJob = scope.launch(Dispatchers.IO) {
+            val backoff = com.example.commonground.core.network.Backoff()
             while (isActive) {
+                val openedAt = System.currentTimeMillis()
                 openSocket()
                 if (!isActive) break
-                delay(RECONNECT_DELAY_MS)
+                delay(backoff.nextDelay(System.currentTimeMillis() - openedAt))
             }
         }
     }
@@ -518,6 +543,8 @@ object CallManager {
             scope.launch {
                 when (state) {
                     PeerConnection.IceConnectionState.CONNECTED, PeerConnection.IceConnectionState.COMPLETED -> {
+                        iceRestartJob?.cancel()
+                        iceRestartJob = null
                         val current = _state.value
                         if (current.call != null && current.phase != Phase.IN_CALL) {
                             _state.value = current.copy(
@@ -526,6 +553,8 @@ object CallManager {
                             )
                         }
                     }
+                    // The network changed (Wi-Fi to mobile data, a weak signal): try to reconnect.
+                    PeerConnection.IceConnectionState.DISCONNECTED -> scheduleIceRestart()
                     PeerConnection.IceConnectionState.FAILED -> hangUp(failed = true)
                     else -> Unit
                 }
@@ -570,6 +599,33 @@ object CallManager {
         }, onError = ::fail), MediaConstraints())
     }
 
+    private var iceRestartJob: Job? = null
+
+    /**
+     * When the connection drops mid-call, the caller sends a fresh offer with an ICE restart after a
+     * short wait, so the call recovers on the new network instead of freezing. The callee answers it
+     * through [handleOffer] like the first offer.
+     */
+    private fun scheduleIceRestart() {
+        val call = _state.value.call ?: return
+        if (!isCaller(call) || _state.value.phase != Phase.IN_CALL) return
+        iceRestartJob?.cancel()
+        iceRestartJob = scope.launch {
+            delay(ICE_RESTART_DELAY_MS)
+            val pc = peer ?: return@launch
+            if (pc.iceConnectionState() != PeerConnection.IceConnectionState.DISCONNECTED) return@launch
+            val constraints = MediaConstraints().apply {
+                mandatory.add(MediaConstraints.KeyValuePair("IceRestart", "true"))
+            }
+            val quietError: (String) -> Unit = { Log.w(TAG, "ICE restart step failed: $it") }
+            pc.createOffer(callbacks(onCreated = { offer ->
+                pc.setLocalDescription(callbacks(onSet = {
+                    sendSignal(call.id, mapOf("sdp" to mapOf("type" to "offer", "sdp" to offer.description)))
+                }, onError = quietError), offer)
+            }, onError = quietError), constraints)
+        }
+    }
+
     private fun handleOffer(pc: PeerConnection, callId: Int, sdp: String) {
         pc.setRemoteDescription(callbacks(onSet = {
             remoteDescriptionSet = true
@@ -595,7 +651,7 @@ object CallManager {
 
     private fun fail(message: String) {
         Log.w(TAG, "WebRTC step failed: $message")
-        finish("Call failed: $message")
+        finish(t(R.string.call_failed))
     }
 
     // ---- Teardown and helpers -----------------------------------------------------------
@@ -623,9 +679,11 @@ object CallManager {
             audioSource = null
             remoteDescriptionSet = false
             pendingCandidates.clear()
-            audioManager()?.apply {
-                isSpeakerphoneOn = false
-                mode = AudioManager.MODE_NORMAL
+            iceRestartJob?.cancel()
+            iceRestartJob = null
+            audioManager()?.let {
+                routeToSpeaker(it, false)
+                it.mode = AudioManager.MODE_NORMAL
             }
             _state.value = CallState()
         }

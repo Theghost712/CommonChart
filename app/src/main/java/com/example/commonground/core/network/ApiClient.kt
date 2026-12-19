@@ -5,6 +5,7 @@ import com.example.commonground.data.auth.CookieManager
 import com.example.commonground.data.auth.SessionManager
 import com.example.commonground.data.remote.AccountApi
 import com.example.commonground.data.remote.ApiService
+import com.example.commonground.data.remote.PagingApi
 import okhttp3.Authenticator
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -99,4 +100,7 @@ object ApiClient {
 
     /** Account and security endpoints (session, two-step sign-in, blocks, account deletion). */
     val account: AccountApi by lazy { retrofit.create(AccountApi::class.java) }
+
+    /** Next-page links of paged lists. */
+    val paging: PagingApi by lazy { retrofit.create(PagingApi::class.java) }
 }
