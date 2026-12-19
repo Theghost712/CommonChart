@@ -131,6 +131,14 @@ object CallManager {
         if (!::appContext.isInitialized) appContext = context.applicationContext
     }
 
+    internal fun context(): Context = appContext
+
+    /** True while a one-to-one call is ringing or in progress. */
+    internal fun isBusy(): Boolean = _state.value.phase != Phase.IDLE
+
+    /** Sends a raw frame over the calls socket. Returns false when the socket is not open. */
+    internal fun sendRaw(json: String): Boolean = socket?.send(json) ?: false
+
     // ---- Public actions (called from the UI) -------------------------------------------
 
     /** Start a call from a chat. Permission is asked first. */
@@ -139,13 +147,26 @@ object CallManager {
             toast("You're already on a call.")
             return
         }
+        if (GroupCallManager.isBusy()) {
+            toast(t(R.string.group_call_busy))
+            return
+        }
         _permissionRequest.value = PermissionRequest(video) { performStart(conversationId, video) }
     }
 
     /** Answer the call that is ringing. Permission is asked first. */
     fun requestAccept() {
+        if (GroupCallManager.isBusy()) {
+            toast(t(R.string.group_call_busy))
+            return
+        }
         val call = _state.value.call ?: return
         _permissionRequest.value = PermissionRequest(call.kind == "video") { performAccept() }
+    }
+
+    /** Asks the UI for microphone permission, then runs [onGranted]. Used by group calls too. */
+    fun requestPermission(video: Boolean, onGranted: () -> Unit) {
+        _permissionRequest.value = PermissionRequest(video, onGranted)
     }
 
     /** Clears and returns the pending permission request (called once the user has answered). */
@@ -280,8 +301,19 @@ object CallManager {
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
+                    val raw = try {
+                        gson.fromJson(text, JsonObject::class.java)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Ignoring unreadable call event", e)
+                        null
+                    } ?: return
+                    // Group calls have their own events and their own ids, so they go to their own manager.
+                    if (raw.str("type").orEmpty().startsWith("group_call.")) {
+                        scope.launch { GroupCallManager.onSocketEvent(raw) }
+                        return
+                    }
                     val event = try {
-                        gson.fromJson(text, CallSocketEvent::class.java)
+                        gson.fromJson(raw, CallSocketEvent::class.java)
                     } catch (e: Exception) {
                         Log.w(TAG, "Ignoring unreadable call event", e)
                         null
@@ -428,7 +460,7 @@ object CallManager {
 
     // ---- WebRTC ------------------------------------------------------------------------
 
-    private fun factory(): PeerConnectionFactory {
+    internal fun factory(): PeerConnectionFactory {
         factory?.let { return it }
         PeerConnectionFactory.initialize(
             PeerConnectionFactory.InitializationOptions.builder(appContext).createInitializationOptions()
@@ -612,7 +644,7 @@ object CallManager {
 
     private fun isCaller(call: CallInfo): Boolean = call.caller?.username == SessionManager.currentUsername
 
-    private fun callbacks(
+    internal fun callbacks(
         onCreated: (SessionDescription) -> Unit = {},
         onSet: () -> Unit = {},
         onError: (String) -> Unit = ::fail
@@ -628,7 +660,7 @@ object CallManager {
         override fun onSetFailure(error: String?) = onError(error ?: "set failed")
     }
 
-    private fun toWebRtcServers(configs: List<IceServerConfig>?): List<PeerConnection.IceServer> =
+    internal fun toWebRtcServers(configs: List<IceServerConfig>?): List<PeerConnection.IceServer> =
         configs.orEmpty().mapNotNull { cfg ->
             val urls = when (val u = cfg.urls) {
                 null -> emptyList()
@@ -642,7 +674,7 @@ object CallManager {
             builder.createIceServer()
         }
 
-    private fun deviceId(): String {
+    internal fun deviceId(): String {
         val prefs = appContext.getSharedPreferences("calls", Context.MODE_PRIVATE)
         return prefs.getString("device_id", null) ?: UUID.randomUUID().toString().also {
             prefs.edit().putString("device_id", it).apply()
@@ -652,7 +684,7 @@ object CallManager {
     private fun audioManager(): AudioManager? =
         if (::appContext.isInitialized) appContext.getSystemService(AudioManager::class.java) else null
 
-    private fun toast(message: String) {
+    internal fun toast(message: String) {
         if (!::appContext.isInitialized) return
         scope.launch { Toast.makeText(appContext, message, Toast.LENGTH_LONG).show() }
     }

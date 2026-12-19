@@ -1,6 +1,20 @@
 package com.example.commonground
 
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.material.icons.Icons
+import androidx.compose.material3.Icon
+import androidx.compose.material.icons.automirrored.filled.ExitToApp
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Settings
+
+import com.example.commonground.ui.theme.*
+
 import com.example.commonground.R
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import com.example.commonground.i18n.Strings.t
 
 
@@ -30,12 +44,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -60,6 +76,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.commonground.core.network.ApiClient
+import com.example.commonground.data.local.ThemeStore
 import com.example.commonground.data.remote.model.NotificationPreferences
 import com.example.commonground.e2ee.E2ee
 import com.example.commonground.e2ee.E2eeBackupDialog
@@ -71,6 +88,15 @@ import com.google.gson.Gson
 import com.google.gson.JsonObject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import com.example.commonground.data.local.TextSizeStore
+import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.Campaign
+import androidx.compose.material.icons.filled.Event
+import androidx.compose.material.icons.filled.Accessibility
+import androidx.compose.runtime.mutableLongStateOf
 import retrofit2.Response
 
 private const val SETTINGS_TAG = "SettingsScreen"
@@ -78,8 +104,8 @@ private const val BIO_MAX = 300
 private const val INTERESTS_MAX = 500
 private const val DEFAULT_ABOUT = "Hey there! I am using CommonGround."
 
-private val PageColor = Color(0xFFF7F7FB)
-private val MutedColor = Color(0xFF85859A)
+private val PageColor: Color @Composable get() = appPage
+private val MutedColor: Color @Composable get() = appMuted
 private val DangerColor = Color(0xFFD93025)
 
 // Only fully translated languages are offered, so the whole app is always in one language.
@@ -92,14 +118,14 @@ private val SETTINGS_LANGUAGES = listOf(
 private val settingsGson = Gson()
 
 /** The pages reachable from Settings. ROOT is the main list. */
-private enum class SettingsPage { ROOT, EDIT_PROFILE, PRIVACY, NOTIFICATIONS, ACCOUNT }
+private enum class SettingsPage { ROOT, EDIT_PROFILE, PRIVACY, NOTIFICATIONS, ACCOUNT, APPEARANCE, STORAGE, ACCESSIBILITY }
 
 /**
  * The Profile tab, laid out like WhatsApp's Settings: a profile card at the top, then
  * Account, Privacy and Notifications pages, and Sign out at the bottom.
  */
 @Composable
-fun ProfileScreen(onLogout: () -> Unit) {
+fun ProfileScreen(onLogout: () -> Unit, onOpenTool: (MessagesTool) -> Unit = {}) {
     var profile by remember { mutableStateOf<UserProfile?>(null) }
     var prefs by remember { mutableStateOf<NotificationPreferences?>(null) }
     var twoFactor by remember { mutableStateOf<TwoFactorStatus?>(null) }
@@ -172,7 +198,8 @@ fun ProfileScreen(onLogout: () -> Unit) {
                     notice = ""
                     page = target
                 },
-                onSignOut = onLogout
+                onSignOut = onLogout,
+                onOpenTool = onOpenTool
             )
 
             SettingsPage.EDIT_PROFILE -> SettingsEditProfilePage(
@@ -182,7 +209,8 @@ fun ProfileScreen(onLogout: () -> Unit) {
                     profile = updated
                     notice = t(R.string.profile_saved)
                     page = SettingsPage.ROOT
-                }
+                },
+                onPhotoChanged = { updated -> profile = updated }
             )
 
             SettingsPage.PRIVACY -> SettingsPrivacyPage(
@@ -196,6 +224,14 @@ fun ProfileScreen(onLogout: () -> Unit) {
                 onBack = { page = SettingsPage.ROOT },
                 onChanged = { prefs = it }
             )
+
+            SettingsPage.APPEARANCE -> SettingsAppearancePage(
+                onBack = { page = SettingsPage.ROOT }
+            )
+
+            SettingsPage.STORAGE -> SettingsStoragePage(onBack = { page = SettingsPage.ROOT })
+
+            SettingsPage.ACCESSIBILITY -> SettingsAccessibilityPage(onBack = { page = SettingsPage.ROOT })
 
             SettingsPage.ACCOUNT -> SettingsAccountPage(
                 p = current,
@@ -216,7 +252,8 @@ private fun SettingsRoot(
     p: UserProfile,
     notice: String,
     onOpen: (SettingsPage) -> Unit,
-    onSignOut: () -> Unit
+    onSignOut: () -> Unit,
+    onOpenTool: (MessagesTool) -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -224,21 +261,11 @@ private fun SettingsRoot(
             .background(PageColor)
             .verticalScroll(rememberScrollState())
     ) {
-        Text(
-            t(R.string.settings),
-            fontSize = 24.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(Color.White)
-                .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 12.dp)
-        )
-
         // Profile card: tap to edit name, about and photo.
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(Color.White)
+                .background(appSurface)
                 .clickable { onOpen(SettingsPage.EDIT_PROFILE) }
                 .padding(16.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -246,7 +273,7 @@ private fun SettingsRoot(
             SettingsAvatar(p = p, photoUrl = p.avatarUrl, size = 64.dp)
             Spacer(Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(settingsFullName(p), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                Text(settingsFullName(p), color = appInk, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                 Text(
                     p.bio.ifBlank { DEFAULT_ABOUT },
                     color = MutedColor,
@@ -261,29 +288,56 @@ private fun SettingsRoot(
         if (notice.isNotBlank()) {
             Text(
                 notice,
-                color = MaterialTheme.colorScheme.primary,
+                color = Color(0xFF6554D9),
                 modifier = Modifier.padding(start = 16.dp, top = 10.dp)
             )
         }
 
         Spacer(Modifier.height(10.dp))
         SettingsGroup {
-            SettingsRow("🔑", t(R.string.account), t(R.string.account_desc)) {
-                onOpen(SettingsPage.ACCOUNT)
-            }
-            HorizontalDivider(modifier = Modifier.padding(start = 56.dp))
-            SettingsRow("🔒", t(R.string.privacy), t(R.string.privacy_desc)) {
-                onOpen(SettingsPage.PRIVACY)
-            }
-            HorizontalDivider(modifier = Modifier.padding(start = 56.dp))
-            SettingsRow("🔔", t(R.string.notifications), t(R.string.notifications_desc)) {
-                onOpen(SettingsPage.NOTIFICATIONS)
+            SettingsRow(Icons.Filled.Devices, t(R.string.settings_linked_devices), t(R.string.settings_linked_devices_desc)) {
+                onOpenTool(MessagesTool.LINKED_DEVICES)
             }
         }
 
         Spacer(Modifier.height(10.dp))
         SettingsGroup {
-            SettingsRow("⏻", t(R.string.sign_out), "", danger = true, onClick = onSignOut)
+            SettingsRow(Icons.Filled.Person, t(R.string.account), t(R.string.account_desc)) {
+                onOpen(SettingsPage.ACCOUNT)
+            }
+            HorizontalDivider(modifier = Modifier.padding(start = 56.dp))
+            SettingsRow(Icons.Filled.Lock, t(R.string.privacy), t(R.string.privacy_desc)) {
+                onOpen(SettingsPage.PRIVACY)
+            }
+            HorizontalDivider(modifier = Modifier.padding(start = 56.dp))
+            SettingsRow(Icons.Filled.Settings, t(R.string.appearance), t(R.string.appearance_desc)) {
+                onOpen(SettingsPage.APPEARANCE)
+            }
+            HorizontalDivider(modifier = Modifier.padding(start = 56.dp))
+            SettingsRow(Icons.Filled.Notifications, t(R.string.notifications), t(R.string.notifications_desc)) {
+                onOpen(SettingsPage.NOTIFICATIONS)
+            }
+            HorizontalDivider(modifier = Modifier.padding(start = 56.dp))
+            SettingsRow(Icons.Filled.Campaign, t(R.string.settings_broadcasts), t(R.string.settings_broadcasts_desc)) {
+                onOpenTool(MessagesTool.BROADCAST)
+            }
+            HorizontalDivider(modifier = Modifier.padding(start = 56.dp))
+            SettingsRow(Icons.Filled.Event, t(R.string.settings_events), t(R.string.settings_events_desc)) {
+                onOpenTool(MessagesTool.EVENTS)
+            }
+            HorizontalDivider(modifier = Modifier.padding(start = 56.dp))
+            SettingsRow(Icons.Filled.Storage, t(R.string.settings_storage), t(R.string.settings_storage_desc)) {
+                onOpen(SettingsPage.STORAGE)
+            }
+            HorizontalDivider(modifier = Modifier.padding(start = 56.dp))
+            SettingsRow(Icons.Filled.Accessibility, t(R.string.settings_accessibility), t(R.string.settings_accessibility_desc)) {
+                onOpen(SettingsPage.ACCESSIBILITY)
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+        SettingsGroup {
+            SettingsRow(Icons.AutoMirrored.Filled.ExitToApp, t(R.string.sign_out), "", danger = true, onClick = onSignOut)
         }
         Spacer(Modifier.height(24.dp))
     }
@@ -294,21 +348,134 @@ private fun SettingsRoot(
 // ---------------------------------------------------------------------------
 
 @Composable
+private fun SettingsAppearancePage(onBack: () -> Unit) {
+    val context = LocalContext.current
+    val options = listOf(
+        ThemeStore.SYSTEM to R.string.theme_system,
+        ThemeStore.LIGHT to R.string.theme_light,
+        ThemeStore.DARK to R.string.theme_dark
+    )
+    SettingsSubPage(title = t(R.string.appearance), onBack = onBack) {
+        SettingsGroup {
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Text(t(R.string.appearance_hint), color = MutedColor, fontSize = 13.sp, modifier = Modifier.padding(vertical = 6.dp))
+                options.forEach { (value, label) ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { ThemeStore.save(context, value) }
+                            .padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(selected = ThemeStore.mode == value, onClick = { ThemeStore.save(context, value) })
+                        Text(t(label), color = appInk, modifier = Modifier.padding(start = 8.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsStoragePage(onBack: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var sizeBytes by remember { mutableLongStateOf(-1L) }
+    var notice by remember { mutableStateOf("") }
+    var clearing by remember { mutableStateOf(false) }
+
+    LaunchedEffect(notice) {
+        sizeBytes = withContext(Dispatchers.IO) { dirSize(context.cacheDir) }
+    }
+
+    SettingsSubPage(title = t(R.string.settings_storage), onBack = onBack) {
+        SettingsGroup {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text(t(R.string.storage_app_cache), color = appInk, fontWeight = FontWeight.SemiBold)
+                Text(
+                    if (sizeBytes < 0) "…" else formatBytes(sizeBytes),
+                    color = appMuted,
+                    fontSize = 14.sp,
+                    modifier = Modifier.padding(top = 4.dp, bottom = 12.dp)
+                )
+                Button(
+                    enabled = !clearing,
+                    onClick = {
+                        clearing = true
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                context.cacheDir.listFiles()?.forEach { it.deleteRecursively() }
+                            }
+                            clearing = false
+                            notice = t(R.string.storage_cleared)
+                        }
+                    }
+                ) { Text(t(R.string.storage_clear_cache)) }
+                if (notice.isNotBlank()) {
+                    Text(notice, color = appMuted, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
+                }
+            }
+        }
+    }
+}
+
+private fun dirSize(file: java.io.File): Long =
+    if (file.isDirectory) file.listFiles()?.sumOf { dirSize(it) } ?: 0L else file.length()
+
+private fun formatBytes(bytes: Long): String = when {
+    bytes >= 1L shl 20 -> "%.1f MB".format(bytes / 1048576.0)
+    bytes >= 1L shl 10 -> "%.1f KB".format(bytes / 1024.0)
+    else -> "$bytes B"
+}
+
+@Composable
+private fun SettingsAccessibilityPage(onBack: () -> Unit) {
+    val context = LocalContext.current
+    val options = listOf(
+        TextSizeStore.SMALL to R.string.text_size_small,
+        TextSizeStore.DEFAULT to R.string.text_size_default,
+        TextSizeStore.LARGE to R.string.text_size_large,
+        TextSizeStore.LARGEST to R.string.text_size_largest
+    )
+    SettingsSubPage(title = t(R.string.settings_accessibility), onBack = onBack) {
+        SettingsGroup {
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Text(t(R.string.text_size), color = appInk, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(vertical = 6.dp))
+                options.forEach { (value, label) ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { TextSizeStore.save(context, value) }
+                            .padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(selected = TextSizeStore.size == value, onClick = { TextSizeStore.save(context, value) })
+                        Text(t(label), color = appInk, modifier = Modifier.padding(start = 8.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun SettingsSubPage(
     title: String,
     onBack: () -> Unit,
+    trailing: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
     Column(modifier = Modifier.fillMaxSize().background(PageColor)) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(Color.White)
+                .background(appSurface)
                 .padding(horizontal = 4.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             TextButton(onClick = onBack) { Text("‹ Back") }
-            Text(title, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            Text(title, color = appInk, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            trailing?.invoke()
         }
         Column(
             modifier = Modifier
@@ -325,7 +492,8 @@ private fun SettingsSubPage(
 private fun SettingsEditProfilePage(
     p: UserProfile,
     onBack: () -> Unit,
-    onSaved: (UserProfile) -> Unit
+    onSaved: (UserProfile) -> Unit,
+    onPhotoChanged: (UserProfile) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -340,14 +508,62 @@ private fun SettingsEditProfilePage(
     var avatarUrl by remember(p) { mutableStateOf(p.avatarUrl) }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
+    var photoBusy by remember { mutableStateOf(false) }
+
+    // Re-reads the profile so the card, this form and the header all show the new photo.
+    // Stays on this page: leaving it would cancel this scope before the header is updated.
+    suspend fun reloadProfile() {
+        val body = ApiClient.service.getProfile().body() ?: return
+        MyProfilePhoto.set(body.avatarUrl)
+        onPhotoChanged(body)
+    }
+
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                photoBusy = true
+                error = ""
+                try {
+                    val response = uploadProfilePhoto(context, uri)
+                    when {
+                        response == null -> error = t(R.string.could_not_read_photo)
+                        response.isSuccessful -> reloadProfile()
+                        else -> error = t(R.string.photo_upload_failed, settingsFirstError(response))
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    error = e.message ?: t(R.string.connection_error)
+                } finally {
+                    photoBusy = false
+                }
+            }
+        }
+    }
+
+    fun removePhoto() {
+        scope.launch {
+            photoBusy = true
+            error = ""
+            try {
+                val response = ApiClient.service.removeAvatar()
+                if (response.isSuccessful) reloadProfile()
+                else error = t(R.string.could_not_save, settingsFirstError(response))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = e.message ?: t(R.string.connection_error)
+            } finally {
+                photoBusy = false
+            }
+        }
+    }
 
     fun validationError(): String? = when {
         bio.length > BIO_MAX -> t(R.string.bio_too_long, BIO_MAX)
         interests.length > INTERESTS_MAX -> t(R.string.interests_too_long, INTERESTS_MAX)
         website.isNotBlank() && !website.trim().startsWith("http") ->
             t(R.string.website_scheme)
-        avatarUrl.isNotBlank() && !avatarUrl.trim().startsWith("http") ->
-            t(R.string.photo_link_scheme)
         else -> null
     }
 
@@ -396,25 +612,47 @@ private fun SettingsEditProfilePage(
         }
     }
 
-    SettingsSubPage(title = t(R.string.edit_profile), onBack = onBack) {
+    SettingsSubPage(
+        title = t(R.string.edit_profile),
+        onBack = onBack,
+        trailing = {
+            // Always visible at the top, so saving does not depend on scrolling to the bottom.
+            TextButton(onClick = { save() }, enabled = !saving) {
+                Text(if (saving) t(R.string.saving) else t(R.string.save), fontWeight = FontWeight.SemiBold, color = Color(0xFF6554D9))
+            }
+        }
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.Center
         ) {
             SettingsAvatar(p = p, photoUrl = avatarUrl.trim(), size = 96.dp)
         }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TextButton(onClick = { photoPicker.launch("image/*") }, enabled = !photoBusy) {
+                Text(t(R.string.change_photo))
+            }
+            if (avatarUrl.isNotBlank()) {
+                TextButton(onClick = { removePhoto() }, enabled = !photoBusy) {
+                    Text(t(R.string.remove_photo), color = DangerColor)
+                }
+            }
+        }
         SettingsGroup {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SettingsField(t(R.string.first_name), firstName) { firstName = it }
                 SettingsField(t(R.string.last_name), lastName) { lastName = it }
                 SettingsField(t(R.string.phone_number), phone, keyboard = KeyboardType.Phone) { phone = it }
-                Text(t(R.string.phone_hint), color = Color(0xFF85859A), fontSize = 12.sp)
+                Text(t(R.string.phone_hint), color = appMuted, fontSize = 12.sp)
                 SettingsField(t(R.string.about_count, bio.length, BIO_MAX), bio, singleLine = false) { bio = it }
                 SettingsField(t(R.string.country), country) { country = it }
                 SettingsField(t(R.string.interests), interests) { interests = it }
                 SettingsField(t(R.string.website), website, keyboard = KeyboardType.Uri) { website = it }
-                SettingsField(t(R.string.photo_link), avatarUrl, keyboard = KeyboardType.Uri) { avatarUrl = it }
-                Text(t(R.string.language), fontWeight = FontWeight.SemiBold)
+                Text(t(R.string.language), color = appInk, fontWeight = FontWeight.SemiBold)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     SETTINGS_LANGUAGES.forEach { (code, label) ->
                         FilterChip(
@@ -678,7 +916,7 @@ private fun SettingsAccountPage(
 
         SettingsGroup {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(t(R.string.encryption), fontWeight = FontWeight.SemiBold)
+                Text(t(R.string.encryption), color = appInk, fontWeight = FontWeight.SemiBold)
                 Text(
                     t(R.string.encryption_desc),
                     color = MutedColor,
@@ -694,13 +932,13 @@ private fun SettingsAccountPage(
                         backupNotice = ""
                     },
                     modifier = Modifier.fillMaxWidth()
-                ) { Text(t(R.string.backup_keys_title)) }
+                ) { Text(t(R.string.backup_keys_title), color = appInk) }
             }
         }
 
         SettingsGroup {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(t(R.string.change_password), fontWeight = FontWeight.SemiBold)
+                Text(t(R.string.change_password), color = appInk, fontWeight = FontWeight.SemiBold)
                 SettingsPasswordField(t(R.string.current_password), currentPassword) { currentPassword = it }
                 SettingsPasswordField(t(R.string.new_password), newPassword) { newPassword = it }
                 SettingsPasswordField(t(R.string.confirm_new_password), confirmPassword) { confirmPassword = it }
@@ -758,30 +996,11 @@ private fun UserProfile.toProfileUpdate(): ProfileUpdate = ProfileUpdate(
 
 @Composable
 private fun SettingsAvatar(p: UserProfile, photoUrl: String, size: Dp) {
-    val image = rememberRemoteImage(photoUrl.takeIf { it.startsWith("http") })
-    Box(
-        modifier = Modifier
-            .size(size)
-            .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)),
-        contentAlignment = Alignment.Center
-    ) {
-        if (image != null) {
-            Image(
-                bitmap = image,
-                contentDescription = t(R.string.profile_photo),
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-        } else {
-            Text(
-                text = (p.firstName.ifBlank { p.username }).firstOrNull()?.uppercase() ?: "?",
-                color = Color.White,
-                fontSize = (size.value / 2.5f).sp,
-                fontWeight = FontWeight.Bold
-            )
-        }
-    }
+    UserAvatar(
+        initials = (p.firstName.ifBlank { p.username }).firstOrNull()?.uppercase() ?: "?",
+        photoPath = photoUrl.takeIf { it.isNotBlank() },
+        size = size
+    )
 }
 
 @Composable
@@ -790,14 +1009,14 @@ private fun SettingsGroup(content: @Composable ColumnScope.() -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(Color.White),
+            .background(appSurface),
         content = content
     )
 }
 
 @Composable
 private fun SettingsRow(
-    icon: String,
+    icon: ImageVector,
     title: String,
     subtitle: String,
     danger: Boolean = false,
@@ -810,12 +1029,17 @@ private fun SettingsRow(
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(icon, fontSize = 20.sp, modifier = Modifier.width(40.dp))
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (danger) DangerColor else MutedColor,
+            modifier = Modifier.width(40.dp).size(24.dp)
+        )
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 title,
                 fontSize = 16.sp,
-                color = if (danger) DangerColor else Color.Unspecified
+                color = if (danger) DangerColor else appInk
             )
             if (subtitle.isNotBlank()) {
                 Text(subtitle, fontSize = 13.sp, color = MutedColor)
@@ -831,7 +1055,7 @@ private fun SettingsRow(
 private fun SettingsInfo(label: String, value: String) {
     Column {
         Text(label, color = MutedColor, fontSize = 12.sp)
-        Text(value)
+        Text(value, color = appInk)
     }
 }
 
@@ -849,9 +1073,18 @@ private fun SettingsField(
         label = { Text(label) },
         singleLine = singleLine,
         keyboardOptions = KeyboardOptions(keyboardType = keyboard),
+        colors = ProfileFieldColors,
         modifier = Modifier.fillMaxWidth()
     )
 }
+
+/** Typed text on the profile form always reads dark, whichever colour scheme the phone uses. */
+private val ProfileFieldColors
+    @Composable get() = OutlinedTextFieldDefaults.colors(
+        focusedTextColor = appInk,
+        unfocusedTextColor = appInk,
+        cursorColor = Color(0xFF6554D9)
+    )
 
 @Composable
 private fun SettingsPasswordField(label: String, value: String, onChange: (String) -> Unit) {
@@ -881,7 +1114,7 @@ private fun SettingsToggle(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(title)
+            Text(title, color = appInk)
             Text(subtitle, color = MutedColor, fontSize = 12.sp)
         }
         Switch(checked = checked, enabled = enabled, onCheckedChange = onChange)

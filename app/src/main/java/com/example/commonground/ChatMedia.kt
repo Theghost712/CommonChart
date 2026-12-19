@@ -129,7 +129,7 @@ class VoiceRecorder(private val context: Context) {
 }
 
 /** Downloads and decodes a photo. Null on any failure. */
-private fun downloadImage(url: String): ImageBitmap? = try {
+internal fun downloadImage(url: String): ImageBitmap? = try {
     ApiClient.httpClient.newCall(Request.Builder().url(url).build()).execute().use { response ->
         if (!response.isSuccessful) {
             null

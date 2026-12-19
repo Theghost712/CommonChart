@@ -1,5 +1,30 @@
 package com.example.commonground
 
+import com.example.commonground.calls.CallManager
+import androidx.compose.material.icons.filled.Videocam
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.IconButtonDefaults
+
+import com.example.commonground.ui.theme.*
+
 import com.example.commonground.R
 import com.example.commonground.i18n.Strings.t
 
@@ -9,6 +34,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -32,11 +58,12 @@ import kotlinx.coroutines.CancellationException
 import com.example.commonground.data.remote.model.Conversation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import androidx.compose.material3.SmallFloatingActionButton
 
 private val Purple = Color(0xFF6554D9)
-private val DarkText = Color(0xFF202033)
-private val MutedText = Color(0xFF85859A)
-private val PageBackground = Color(0xFFF7F7FB)
+private val DarkText: Color @Composable get() = appInk
+private val MutedText: Color @Composable get() = appMuted
+private val PageBackground: Color @Composable get() = appPage
 
 @Composable
 fun HomeScreen(
@@ -49,10 +76,31 @@ fun HomeScreen(
     var search by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf("All") }
     var selectedTab by remember { mutableStateOf("Chats") }
+    var statusAddRequest by remember { mutableIntStateOf(0) }
+    var statusTextRequest by remember { mutableIntStateOf(0) }
+    var statusPrivacyRequest by remember { mutableIntStateOf(0) }
+    var markAllRequest by remember { mutableIntStateOf(0) }
+    var updatesQuery by remember { mutableStateOf("") }
+    var updatesSearching by remember { mutableStateOf(false) }
+    var updatesMenuOpen by remember { mutableStateOf(false) }
+    var alertUnread by remember { mutableIntStateOf(0) }
+
+    // Refresh the bell's count whenever the user moves between screens (reading alerts changes it).
+    LaunchedEffect(selectedTab) {
+        try {
+            val response = ApiClient.service.getUnreadNotificationCount()
+            if (response.isSuccessful) alertUnread = response.body()?.unreadCount ?: 0
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Keep the last count; the next move between screens tries again.
+        }
+    }
 
     val scope = rememberCoroutineScope()
     val homeContext = LocalContext.current
     var messagesTool by remember { mutableStateOf<MessagesTool?>(null) }
+    var showNewCall by remember { mutableStateOf(false) }
 
     suspend fun loadConversations(query: String = "") {
         isLoading = true
@@ -104,6 +152,9 @@ fun HomeScreen(
         matchesSearch && matchesFilter
     }.sortedByDescending { arrivalMillis(it) }
 
+    val myPhoto by MyProfilePhoto.url.collectAsState()
+    LaunchedEffect(Unit) { MyProfilePhoto.refresh() }
+
     var showFindContacts by remember { mutableStateOf(false) }
     if (showFindContacts) {
         FindContactsDialog(
@@ -115,6 +166,9 @@ fun HomeScreen(
         )
     }
 
+    if (showNewCall) {
+        NewCallDialog(onDismiss = { showNewCall = false })
+    }
     messagesTool?.let { tool ->
         when (tool) {
             MessagesTool.NEW_GROUP -> NewGroupScreen(
@@ -141,28 +195,55 @@ fun HomeScreen(
     Scaffold(
         containerColor = PageBackground,
         floatingActionButton = {
-            if (selectedTab == "Chats") {
-                ExtendedFloatingActionButton(
+            if (selectedTab == "Calls") {
+                FloatingActionButton(
+                    onClick = { showNewCall = true },
+                    containerColor = Purple,
+                    contentColor = Color.White,
+                    shape = CircleShape
+                ) {
+                    Icon(Icons.Filled.Call, contentDescription = t(R.string.new_call))
+                }
+            } else if (selectedTab == "Chats") {
+                FloatingActionButton(
                     onClick = { showFindContacts = true },
                     containerColor = Purple,
                     contentColor = Color.White,
-                    icon = { Text("👥") },
-                    text = { Text(t(R.string.find_in_contacts)) }
-                )
+                    shape = CircleShape
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = t(R.string.find_in_contacts))
+                }
+            } else if (selectedTab == "Notifications") {
+                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SmallFloatingActionButton(
+                        onClick = { statusTextRequest++ },
+                        containerColor = appSurface,
+                        contentColor = UpdatesGreen,
+                        shape = CircleShape
+                    ) {
+                        Icon(Icons.Filled.Edit, contentDescription = t(R.string.story_text_status))
+                    }
+                    FloatingActionButton(
+                        onClick = { statusAddRequest++ },
+                        containerColor = UpdatesGreen,
+                        contentColor = Color.White,
+                        shape = CircleShape
+                    ) {
+                        Icon(Icons.Filled.CameraAlt, contentDescription = t(R.string.story_add_status))
+                    }
+                }
             }
         },
         bottomBar = {
             NavigationBar(
-                containerColor = Color.White,
+                containerColor = appSurface,
                 tonalElevation = 8.dp
             ) {
-                val tabs = listOf(
-                    "Home" to "⌂",
-                    "Calls" to "📞",
-                    "Chats" to "✉",
-                    "Communities" to "◎",
-                    "Notifications" to "♧",
-                    "Profile" to "●"
+                val tabs: List<Pair<String, ImageVector>> = listOf(
+                    "Chats" to Icons.Filled.Email,
+                    "Notifications" to Icons.Filled.Notifications,
+                    "Communities" to Icons.Filled.Groups,
+                    "Calls" to Icons.Filled.Call
                 )
 
                 tabs.forEach { (name, icon) ->
@@ -170,16 +251,13 @@ fun HomeScreen(
                         selected = selectedTab == name,
                         onClick = { selectedTab = name },
                         icon = {
-                            Text(
-                                text = icon,
-                                fontSize = 22.sp,
-                                color = if (selectedTab == name) Purple else MutedText
-                            )
+                            Icon(imageVector = icon, contentDescription = null)
                         },
                         label = {
                             Text(
                                 tabLabel(name),
-                                fontSize = 10.sp,
+                                fontSize = 9.sp,
+                                letterSpacing = 0.sp,
                                 maxLines = 1
                             )
                         },
@@ -207,72 +285,64 @@ fun HomeScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color.White)
+                    .background(appSurface)
                     .padding(horizontal = 22.dp, vertical = 18.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                if (selectedTab == "Alerts") {
+                    IconButton(onClick = { selectedTab = "Chats" }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = t(R.string.close), tint = DarkText)
+                    }
+                    Text(tabLabel(selectedTab), fontSize = 22.sp, fontWeight = FontWeight.Bold, color = DarkText, modifier = Modifier.weight(1f))
+                } else if (selectedTab == "Notifications" && updatesSearching) {
+                    OutlinedTextField(
+                        value = updatesQuery,
+                        onValueChange = { updatesQuery = it.take(60) },
+                        placeholder = { Text(t(R.string.search_updates)) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                } else {
                     Text(
-                        "CommonGround",
-                        fontSize = 25.sp,
+                        if (selectedTab == "Home") "CommonGround" else tabLabel(selectedTab),
+                        fontSize = 22.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Purple
-                    )
-
-                    Text(
-                        t(R.string.connection_tagline),
-                        fontSize = 11.sp,
-                        color = MutedText
+                        color = if (selectedTab == "Home") Purple else DarkText
                     )
                 }
 
-                Box(
-                    modifier = Modifier
-                        .size(46.dp)
-                        .clip(CircleShape)
-                        .background(Purple.copy(alpha = 0.12f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("CG", color = Purple, fontWeight = FontWeight.Bold)
-                }
-            }
-
-            if (selectedTab == "Calls") {
-                CallsSection(conversations = conversations, onOpenConversation = onOpenConversation)
-            } else if (selectedTab == "Chats" || selectedTab == "Home") {
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 18.dp)
-                ) {
-
-                    Spacer(Modifier.height(22.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column {
-                            Text(
-                                if (selectedTab == "Chats") t(R.string.messages) else t(R.string.welcome_back_home),
-                                fontSize = 27.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = DarkText
-                            )
-
-                            Text(
-                                t(R.string.stay_connected),
-                                fontSize = 13.sp,
-                                color = MutedText
-                            )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (selectedTab == "Notifications") {
+                        IconButton(onClick = {
+                            updatesSearching = !updatesSearching
+                            if (!updatesSearching) updatesQuery = ""
+                        }) {
+                            Icon(Icons.Filled.Search, contentDescription = t(R.string.search_updates), tint = DarkText)
                         }
-
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (selectedTab == "Chats") {
-                                MessagesOverflowMenu(onSelect = { action ->
+                        Box {
+                            IconButton(onClick = { updatesMenuOpen = true }) {
+                                Icon(Icons.Filled.MoreVert, contentDescription = null, tint = DarkText)
+                            }
+                            DropdownMenu(expanded = updatesMenuOpen, onDismissRequest = { updatesMenuOpen = false }) {
+                                DropdownMenuItem(
+                                    text = { Text(t(R.string.story_privacy)) },
+                                    onClick = { updatesMenuOpen = false; statusPrivacyRequest++ }
+                                )
+                            }
+                        }
+                    }
+                    if (selectedTab == "Chats") {
+                        BadgedBox(badge = {
+                            if (alertUnread > 0) {
+                                Badge { Text(if (alertUnread > 99) "99+" else alertUnread.toString()) }
+                            }
+                        }) {
+                            IconButton(onClick = { selectedTab = "Alerts" }) {
+                                Icon(Icons.Filled.Notifications, contentDescription = t(R.string.alerts_title), tint = DarkText)
+                            }
+                        }
+                        MessagesOverflowMenu(onSelect = { action ->
                                     when (action) {
                                         MessagesMenuAction.NEW_GROUP -> messagesTool = MessagesTool.NEW_GROUP
                                         MessagesMenuAction.BROADCAST -> messagesTool = MessagesTool.BROADCAST
@@ -296,9 +366,30 @@ fun HomeScreen(
                                         }
                                     }
                                 })
-                            }
-                        }
+                        Spacer(Modifier.width(4.dp))
                     }
+                    UserAvatar(
+                        initials = "CG",
+                        photoPath = myPhoto,
+                        size = 46.dp,
+                        modifier = Modifier.clickable { selectedTab = "Profile" }
+                    )
+                }
+            }
+
+            if (selectedTab == "Calls") {
+                CallsSection(
+                    conversations = conversations,
+                    onOpenConversation = onOpenConversation,
+                    onCall = { conversationId, video -> CallManager.requestStart(conversationId, video) }
+                )
+            } else if (selectedTab == "Chats" || selectedTab == "Home") {
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 18.dp)
+                ) {
 
                     Spacer(Modifier.height(20.dp))
 
@@ -322,8 +413,8 @@ fun HomeScreen(
                         singleLine = true,
                         shape = RoundedCornerShape(16.dp),
                         colors = OutlinedTextFieldDefaults.colors(
-                            unfocusedContainerColor = Color.White,
-                            focusedContainerColor = Color.White,
+                            unfocusedContainerColor = appSurface,
+                            focusedContainerColor = appSurface,
                             unfocusedBorderColor = Color.Transparent,
                             focusedBorderColor = Purple
                         )
@@ -332,64 +423,6 @@ fun HomeScreen(
                     Spacer(Modifier.height(20.dp))
 
                     NewChatSection(query = search, onOpenConversation = onOpenConversation)
-
-                    Spacer(Modifier.height(12.dp))
-
-                    // Stories placeholder area
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            t(R.string.your_connections),
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = DarkText
-                        )
-
-                        Spacer(Modifier.weight(1f))
-
-                        Text(
-                            t(R.string.stories_soon),
-                            fontSize = 11.sp,
-                            color = MutedText
-                        )
-                    }
-
-                    Spacer(Modifier.height(12.dp))
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(Color.White)
-                            .padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(42.dp)
-                                .clip(CircleShape)
-                                .background(Purple.copy(alpha = 0.12f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text("+", fontSize = 25.sp, color = Purple)
-                        }
-
-                        Spacer(Modifier.width(12.dp))
-
-                        Column {
-                            Text(
-                                t(R.string.share_moment),
-                                fontWeight = FontWeight.SemiBold,
-                                color = DarkText
-                            )
-                            Text(
-                                t(R.string.stories_here),
-                                fontSize = 12.sp,
-                                color = MutedText
-                            )
-                        }
-                    }
 
                     Spacer(Modifier.height(22.dp))
 
@@ -431,12 +464,12 @@ fun HomeScreen(
 
                         Spacer(Modifier.weight(1f))
 
-                        TextButton(
+                        IconButton(
                             onClick = {
                                 scope.launch { loadConversations() }
                             }
                         ) {
-                            Text(t(R.string.refresh), color = Purple)
+                            Icon(Icons.Filled.Refresh, contentDescription = t(R.string.refresh), tint = Purple)
                         }
                     }
 
@@ -506,15 +539,15 @@ fun HomeScreen(
                         else -> {
                             LazyColumn(
                                 modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(9.dp),
-                                contentPadding = PaddingValues(bottom = 12.dp)
+                                contentPadding = PaddingValues(bottom = 88.dp)
                             ) {
-                                items(
+                                itemsIndexed(
                                     filteredConversations,
-                                    key = { it.id }
-                                ) { conversation ->
+                                    key = { _, it -> it.id }
+                                ) { index, conversation ->
                                     ConversationCard(
                                         conversation = conversation,
+                                        showDivider = index < filteredConversations.lastIndex,
                                         onClick = { title ->
                                             onOpenConversation(conversation.id, title)
                                         }
@@ -526,8 +559,17 @@ fun HomeScreen(
                 }
             } else if (selectedTab == "Communities") {
                 CommunitiesTab(onOpenConversation = onOpenConversation)
+            } else if (selectedTab == "Notifications") {
+                UpdatesTab(
+                    statusAddRequest = statusAddRequest,
+                    statusTextRequest = statusTextRequest,
+                    statusPrivacyRequest = statusPrivacyRequest,
+                    query = updatesQuery
+                )
+            } else if (selectedTab == "Alerts") {
+                NotificationsTab(onOpenConversation = onOpenConversation)
             } else if (selectedTab == "Profile") {
-                ProfileScreen(onLogout = onLogout)
+                ProfileScreen(onLogout = onLogout, onOpenTool = { messagesTool = it })
             } else {
                 Box(
                     modifier = Modifier
@@ -560,7 +602,8 @@ private fun tabLabel(id: String): String = when (id) {
     "Calls" -> t(R.string.tab_calls)
     "Chats" -> t(R.string.tab_chats)
     "Communities" -> t(R.string.tab_communities)
-    "Notifications" -> t(R.string.tab_notifications)
+    "Notifications" -> t(R.string.tab_updates)
+    "Alerts" -> t(R.string.alerts_title)
     "Profile" -> t(R.string.tab_profile)
     else -> id
 }
@@ -603,6 +646,7 @@ private fun matchesSearch(conversation: Conversation, query: String): Boolean {
 @Composable
 private fun ConversationCard(
     conversation: Conversation,
+    showDivider: Boolean,
     onClick: (String) -> Unit
 ) {
 
@@ -620,34 +664,21 @@ private fun ConversationCard(
 
     val initial = title.firstOrNull()?.uppercase() ?: "?"
 
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onClick(title) },
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-    ) {
+    Column(modifier = Modifier.fillMaxWidth()) {
         Row(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onClick(title) }
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
 
             Box {
-                Box(
-                    modifier = Modifier
-                        .size(52.dp)
-                        .clip(CircleShape)
-                        .background(Purple.copy(alpha = 0.12f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        initial,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Purple
-                    )
-                }
+                UserAvatar(
+                    initials = initial,
+                    photoPath = conversation.otherUser?.avatarUrl,
+                    size = 52.dp
+                )
             }
 
             Spacer(Modifier.width(13.dp))
@@ -673,52 +704,64 @@ private fun ConversationCard(
                 )
             }
 
-            if (conversation.unreadCount > 0) {
-                Spacer(Modifier.width(8.dp))
-
-                Box(
-                    modifier = Modifier
-                        .defaultMinSize(minWidth = 23.dp, minHeight = 23.dp)
-                        .clip(CircleShape)
-                        .background(Purple)
-                        .padding(horizontal = 6.dp),
-                    contentAlignment = Alignment.Center
-                ) {
+            Spacer(Modifier.width(8.dp))
+            Column(horizontalAlignment = Alignment.End) {
+                val arrived = arrivalMillis(conversation)
+                if (arrived > 0L) {
                     Text(
-                        conversation.unreadCount.toString(),
-                        color = Color.White,
+                        formatChatTime(arrived),
                         fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold
+                        color = if (conversation.unreadCount > 0) Purple else MutedText
                     )
+                    Spacer(Modifier.height(6.dp))
+                }
+                if (conversation.unreadCount > 0) {
+                    Box(
+                        modifier = Modifier
+                            .defaultMinSize(minWidth = 22.dp, minHeight = 22.dp)
+                            .clip(CircleShape)
+                            .background(Purple)
+                            .padding(horizontal = 6.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            conversation.unreadCount.toString(),
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
         }
+        if (showDivider) HorizontalDivider(modifier = Modifier.padding(start = 80.dp), color = appTint)
+    }
+}
+
+/** Short time for a chat row: clock time today, "Yesterday", otherwise day and month. */
+internal fun formatChatTime(millis: Long): String {
+    val zone = ZoneId.systemDefault()
+    val then = Instant.ofEpochMilli(millis).atZone(zone)
+    val today = LocalDate.now(zone)
+    return when (then.toLocalDate()) {
+        today -> then.format(DateTimeFormatter.ofPattern("HH:mm"))
+        today.minusDays(1) -> t(R.string.yesterday)
+        else -> then.format(DateTimeFormatter.ofPattern("dd/MM"))
     }
 }
 
 @Composable
 private fun CallsSection(
     conversations: List<Conversation>,
-    onOpenConversation: (Int, String) -> Unit
+    onOpenConversation: (Int, String) -> Unit,
+    onCall: (Int, Boolean) -> Unit = { _, _ -> }
 ) {
     Column(
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = 18.dp)
     ) {
-        Spacer(Modifier.height(22.dp))
-        Text(
-            t(R.string.recent_calls),
-            fontSize = 20.sp,
-            fontWeight = FontWeight.Bold,
-            color = DarkText
-        )
-        Text(
-            t(R.string.start_call_desc),
-            fontSize = 12.sp,
-            color = MutedText
-        )
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(12.dp))
 
         if (conversations.isEmpty()) {
             Box(
@@ -728,32 +771,20 @@ private fun CallsSection(
                 Text(t(R.string.no_contacts_call), color = MutedText)
             }
         } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(conversations) { conversation ->
-                    Card(
-                        shape = RoundedCornerShape(18.dp),
-                        colors = CardDefaults.cardColors(containerColor = Color.White),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
+            LazyColumn(contentPadding = PaddingValues(bottom = 88.dp)) {
+                itemsIndexed(conversations) { index, conversation ->
+                    Column(modifier = Modifier.fillMaxWidth()) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(14.dp),
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(46.dp)
-                                    .clip(CircleShape)
-                                    .background(Purple.copy(alpha = 0.12f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    conversation.displayTitle.take(1).uppercase(),
-                                    fontWeight = FontWeight.Bold,
-                                    color = Purple
-                                )
-                            }
+                            UserAvatar(
+                                initials = conversation.displayTitle.take(1).uppercase(),
+                                photoPath = conversation.otherUser?.avatarUrl,
+                                size = 46.dp
+                            )
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
@@ -768,13 +799,28 @@ private fun CallsSection(
                                     color = MutedText
                                 )
                             }
-                            Button(
-                                onClick = { onOpenConversation(conversation.id, conversation.displayTitle) },
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = Purple)
+                            FilledTonalIconButton(
+                                onClick = { onCall(conversation.id, true) },
+                                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = Purple.copy(alpha = 0.12f),
+                                    contentColor = Purple
+                                )
                             ) {
-                                Text(t(R.string.call), fontSize = 12.sp)
+                                Icon(Icons.Filled.Videocam, contentDescription = t(R.string.video_call))
                             }
+                            Spacer(Modifier.width(6.dp))
+                            FilledTonalIconButton(
+                                onClick = { onCall(conversation.id, false) },
+                                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = Purple.copy(alpha = 0.12f),
+                                    contentColor = Purple
+                                )
+                            ) {
+                                Icon(Icons.Filled.Call, contentDescription = t(R.string.call))
+                            }
+                        }
+                        if (index < conversations.lastIndex) {
+                            HorizontalDivider(modifier = Modifier.padding(start = 80.dp), color = appTint)
                         }
                     }
                 }

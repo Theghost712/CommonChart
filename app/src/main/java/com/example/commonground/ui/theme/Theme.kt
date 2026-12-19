@@ -9,6 +9,7 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import com.example.commonground.data.local.ThemeStore
 import androidx.compose.ui.platform.LocalContext
 
 private val DarkColorScheme = darkColorScheme(
@@ -33,9 +34,17 @@ private val LightColorScheme = lightColorScheme(
     */
 )
 
+/** Light or dark, from the user's Appearance choice; "System" follows the phone. */
+@Composable
+private fun resolveDarkTheme(): Boolean = when (ThemeStore.mode) {
+    ThemeStore.DARK -> true
+    ThemeStore.LIGHT -> false
+    else -> isSystemInDarkTheme()
+}
+
 @Composable
 fun CommonGroundTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    darkTheme: Boolean = resolveDarkTheme(),
     // Dynamic color is available on Android 12+
     dynamicColor: Boolean = true,
     content: @Composable () -> Unit

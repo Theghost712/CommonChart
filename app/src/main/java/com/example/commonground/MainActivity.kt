@@ -12,6 +12,9 @@ import androidx.compose.ui.platform.LocalContext
 import com.example.commonground.i18n.Strings
 import androidx.activity.compose.setContent
 import com.example.commonground.calls.CallHost
+import com.example.commonground.calls.GroupCallHost
+import com.example.commonground.calls.GroupCallAlerts
+import com.example.commonground.calls.GroupCallManager
 import com.example.commonground.calls.CallManager
 import com.example.commonground.e2ee.E2ee
 import com.example.commonground.e2ee.E2eeRestoreDialog
@@ -32,6 +35,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.commonground.alerts.MessageAlerts
+import com.example.commonground.presence.PresenceTracker
 import com.example.commonground.alerts.PendingOpen
 import com.example.commonground.core.network.ApiClient
 import android.Manifest
@@ -63,11 +67,22 @@ class MainActivity : ComponentActivity() {
         CallManager.init(applicationContext)
         E2ee.init(applicationContext)
         MessageAlerts.init(applicationContext)
+        com.example.commonground.data.local.ThemeStore.load(applicationContext)
+        com.example.commonground.data.local.TextSizeStore.load(applicationContext)
+        GroupCallAlerts.init(applicationContext)
         handleOpenIntent(intent)
 
         setContent {
-            CommonGroundTheme {
-                LoginScreen()
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            androidx.compose.runtime.CompositionLocalProvider(
+                androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(
+                    density.density,
+                    density.fontScale * com.example.commonground.data.local.TextSizeStore.scale()
+                )
+            ) {
+                CommonGroundTheme {
+                    LoginScreen()
+                }
             }
         }
     }
@@ -82,6 +97,10 @@ class MainActivity : ComponentActivity() {
         val id = intent?.getIntExtra(PendingOpen.EXTRA_CONVERSATION_ID, -1) ?: -1
         if (id > 0) {
             MessageAlerts.requestOpen(id)
+            // A group call pop-up's Join button also asks to start the call once signed in.
+            if (intent?.getBooleanExtra(GroupCallAlerts.EXTRA_JOIN_GROUP_CALL, false) == true) {
+                GroupCallAlerts.requestJoin(id)
+            }
             intent?.removeExtra(PendingOpen.EXTRA_CONVERSATION_ID)
         }
     }
@@ -149,6 +168,7 @@ fun LoginScreen() {
         }
     }
     CallHost()
+    GroupCallHost()
 
     // Message alerts: a socket while signed in, the notification permission on Android 13+,
     // and opening the chat a notification pointed to.
@@ -158,12 +178,14 @@ fun LoginScreen() {
     LaunchedEffect(isAuthenticated) {
         if (isAuthenticated) {
             MessageAlerts.connect()
+            PresenceTracker.connect()
             val context = activity ?: return@LaunchedEffect
             if (!MessageAlerts.canNotify(context) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         } else {
             MessageAlerts.disconnect()
+            PresenceTracker.disconnect()
         }
     }
     val pendingChat by PendingOpen.conversationId.collectAsState()
@@ -174,6 +196,13 @@ fun LoginScreen() {
         selectedConversationName = conversation?.displayTitle.orEmpty()
         selectedConversationId = id
         PendingOpen.conversationId.value = null
+    }
+    val pendingJoin by GroupCallAlerts.pendingJoin.collectAsState()
+    LaunchedEffect(pendingJoin, isAuthenticated) {
+        val id = pendingJoin ?: return@LaunchedEffect
+        if (!isAuthenticated) return@LaunchedEffect
+        GroupCallAlerts.takePendingJoin()
+        GroupCallManager.requestJoin(id)
     }
     if (isAuthenticated && needsKeyRestore) {
         E2eeRestoreDialog(onFinished = { needsKeyRestore = false })
@@ -188,6 +217,10 @@ fun LoginScreen() {
                 currentUsername = SessionManager.currentUsername,
                 onBack = {
                     selectedConversationId = null
+                },
+                onOpenConversation = { id, name ->
+                    selectedConversationName = name
+                    selectedConversationId = id
                 }
             )
 

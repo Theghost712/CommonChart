@@ -28,6 +28,10 @@ data class Conversation(
     @SerializedName("other_user")
     val otherUser: ChatUser? = null,
 
+    /** This member's mute, as an ISO time, or null when notifications are on. */
+    @SerializedName("my_muted_until")
+    val myMutedUntil: String? = null,
+
     val members: List<ConversationMember> = emptyList(),
 
     @SerializedName("updated_at")
@@ -132,6 +136,11 @@ data class MessageItem(
     val decrypted: com.example.commonground.e2ee.SealedPayload? = null,
     /** Poll messages: the question, options and vote counts. */
     val poll: ChatPoll? = null,
+    /** Emoji reactions: the viewer's own choice and the count for each emoji. */
+    val reactions: MessageReactions? = null,
+    /** How many people in the chat have read this message (for Message info). */
+    @SerializedName("read_count")
+    val readCount: Int = 0,
     @SerializedName("created_at")
     val createdAt: String? = null
 )
@@ -230,7 +239,10 @@ data class ChatSocketEvent(
     @SerializedName("message_ids")
     val messageIds: List<Int> = emptyList(),
     @SerializedName("user_id")
-    val userId: Int? = null
+    val userId: Int? = null,
+    /** "typing": true while the person is typing, false when they stop. */
+    @SerializedName("is_typing")
+    val isTyping: Boolean? = null
 )
 
 data class MarkReadResponse(
@@ -242,3 +254,18 @@ data class MarkReadResponse(
     @SerializedName("message_ids")
     val messageIds: List<Int> = emptyList()
 )
+
+data class MessageReactions(
+    val mine: String? = null,
+    val counts: List<ReactionCount> = emptyList()
+)
+
+data class ReactionCount(
+    val emoji: String = "",
+    val count: Int = 0
+)
+
+data class ReactionRequest(
+    val emoji: String
+)
+
