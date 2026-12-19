@@ -717,4 +717,7 @@
     <string name="notif_hidden_body">New message</string>
     <string name="settings_alerts">Alerts</string>
     <string name="device_id_label">ID %1$s…</string>
+    <string name="data_saver_title">Use less data</string>
+    <string name="data_saver_desc">Photos won\'t download by themselves on mobile data. Tap a photo to load it. On Wi-Fi they always load.</string>
+    <string name="tap_to_load_photo">Tap to load photo</string>
 </resources>

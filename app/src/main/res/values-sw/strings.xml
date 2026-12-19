@@ -717,4 +717,7 @@
     <string name="notif_hidden_body">Ujumbe mpya</string>
     <string name="settings_alerts">Arifa</string>
     <string name="device_id_label">Kitambulisho %1$s…</string>
+    <string name="data_saver_title">Tumia data kidogo</string>
+    <string name="data_saver_desc">Picha hazitapakuliwa zenyewe ukitumia data ya simu. Gusa picha ili kuipakua. Kwenye Wi-Fi hupakuliwa daima.</string>
+    <string name="tap_to_load_photo">Gusa kupakua picha</string>
 </resources>
