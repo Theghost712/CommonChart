@@ -1,10 +1,25 @@
 package com.example.commonground.data.remote
 
+import com.example.commonground.data.remote.model.ReactionRequest
+import com.example.commonground.data.remote.model.MessageReactions
 import com.example.commonground.data.remote.model.RegisterRequest
+import com.example.commonground.data.remote.model.AddMembersRequest
+import com.example.commonground.data.remote.model.InviteLinkResponse
+import com.example.commonground.data.remote.model.JoinGroupResponse
+import com.example.commonground.data.remote.model.MuteRequest
+import com.example.commonground.data.remote.model.MuteResponse
+import com.example.commonground.data.remote.model.ReportRequest
 import com.example.commonground.data.remote.model.CreateGroupRequest
 import com.example.commonground.data.remote.model.LinkedDevice
 import com.example.commonground.data.remote.model.Conversation
 import com.example.commonground.data.remote.model.CommunityPage
+import com.example.commonground.data.remote.model.NotificationPage
+import com.example.commonground.data.remote.model.AvatarResponse
+import com.example.commonground.data.remote.model.StoryItem
+import com.example.commonground.data.remote.model.StoryReplyRequest
+import com.example.commonground.data.remote.model.StoryTrayEntry
+import com.example.commonground.data.remote.model.PeoplePage
+import com.example.commonground.data.remote.model.UnreadNotificationCount
 import com.example.commonground.data.remote.model.Community
 import com.example.commonground.data.remote.model.CommunityChatInfo
 import com.example.commonground.data.remote.model.CommunityMemberItem
@@ -17,6 +32,10 @@ import com.example.commonground.data.remote.model.AcceptCallRequest
 import com.example.commonground.data.remote.model.EndCallRequest
 import com.example.commonground.data.remote.model.CallStateResponse
 import com.example.commonground.data.remote.model.ActiveCallResponse
+import com.example.commonground.data.remote.model.GroupCallActiveResponse
+import com.example.commonground.data.remote.model.GroupCallDeviceRequest
+import com.example.commonground.data.remote.model.GroupCallResponse
+import com.example.commonground.data.remote.model.GroupCallStartRequest
 import retrofit2.http.Path
 import retrofit2.http.PATCH
 import com.example.commonground.data.remote.model.UserProfile
@@ -91,6 +110,9 @@ interface ApiService {
     @POST("api/v1/conversations/")
     suspend fun createGroup(@Body request: CreateGroupRequest): Response<Conversation>
 
+    @GET("api/v1/conversations/{conversationId}/contact/")
+    suspend fun getContactCard(@Path("conversationId") conversationId: Int): Response<com.example.commonground.data.remote.model.ContactCard>
+
     @POST("api/v1/conversations/start-direct/")
     suspend fun startDirectConversation(@Body request: StartDirectRequest): Response<Conversation>
 
@@ -123,6 +145,31 @@ interface ApiService {
 
     @GET("api/v1/conversations/{conversationId}/")
     suspend fun getConversation(@Path("conversationId") conversationId: Int): Response<Conversation>
+
+    /** The group's invite link, for any member. */
+    @GET("api/v1/conversations/{conversationId}/invite-link/")
+    suspend fun getInviteLink(@Path("conversationId") conversationId: Int): Response<InviteLinkResponse>
+
+    /** Creates a new invite link for the group, replacing the old one (owners and admins). */
+    @POST("api/v1/conversations/{conversationId}/invite-link/")
+    suspend fun createInviteLink(@Path("conversationId") conversationId: Int): Response<InviteLinkResponse>
+
+    /** Joins the group that an invite code belongs to. */
+    @POST("api/v1/conversations/join/{code}/")
+    suspend fun joinGroupByLink(@Path("code") code: String): Response<JoinGroupResponse>
+
+    @POST("api/v1/conversations/{conversationId}/add-members/")
+    suspend fun addGroupMembers(
+        @Path("conversationId") conversationId: Int,
+        @Body request: AddMembersRequest
+    ): Response<Map<String, @JvmSuppressWildcards Any>>
+
+    /** Mutes this chat's notifications for this member: 1h, 8h, 1w, forever, or off. */
+    @POST("api/v1/conversations/{conversationId}/mute/")
+    suspend fun setChatMute(@Path("conversationId") conversationId: Int, @Body request: MuteRequest): Response<MuteResponse>
+
+    @POST("api/v1/safety/reports/")
+    suspend fun reportTarget(@Body request: ReportRequest): Response<Map<String, @JvmSuppressWildcards Any>>
 
     @GET("api/v1/communities/")
     suspend fun getCommunities(@Query("search") search: String? = null): Response<CommunityPage>
@@ -233,6 +280,14 @@ interface ApiService {
         @Body request: PollVoteRequest
     ): Response<ChatPoll>
 
+    /** Sets or clears (empty emoji) the viewer's reaction on a chat message. */
+    @POST("api/v1/conversations/{conversationId}/messages/{messageId}/reaction/")
+    suspend fun reactToMessage(
+        @Path("conversationId") conversationId: Int,
+        @Path("messageId") messageId: Int,
+        @Body request: ReactionRequest
+    ): Response<MessageReactions>
+
     /** Upcoming community events the user can see, for sharing into a chat. */
     @GET("api/v1/events/")
     suspend fun getEvents(
@@ -261,6 +316,26 @@ interface ApiService {
     @GET("api/v1/calls/active/")
     suspend fun getActiveCall(): Response<ActiveCallResponse>
 
+    /** Starts a group call in a chat, or joins the one already running. */
+    @POST("api/v1/calls/group/")
+    suspend fun startGroupCall(@Body body: GroupCallStartRequest): Response<GroupCallResponse>
+
+    @POST("api/v1/calls/group/{callId}/heartbeat/")
+    suspend fun groupCallHeartbeat(
+        @Path("callId") callId: Int,
+        @Body body: GroupCallDeviceRequest
+    ): Response<GroupCallResponse>
+
+    @POST("api/v1/calls/group/{callId}/leave/")
+    suspend fun leaveGroupCall(
+        @Path("callId") callId: Int,
+        @Body body: GroupCallDeviceRequest
+    ): Response<GroupCallResponse>
+
+    /** Live group calls in the chats you belong to. */
+    @GET("api/v1/calls/group/active/")
+    suspend fun getActiveGroupCalls(): Response<GroupCallActiveResponse>
+
     @GET("api/v1/auth/profile/")
     suspend fun getProfile(): Response<UserProfile>
 
@@ -272,6 +347,58 @@ interface ApiService {
 
     @PATCH("api/v1/notifications/preferences/")
     suspend fun updateNotificationPreferences(@Body body: NotificationPreferences): Response<NotificationPreferences>
+
+    /** Uploads a profile photo; the server resizes it and returns the new photo path. */
+    @Multipart
+    @POST("api/v1/accounts/avatar/")
+    suspend fun uploadAvatar(@Part file: MultipartBody.Part): Response<AvatarResponse>
+
+    @DELETE("api/v1/accounts/avatar/")
+    suspend fun removeAvatar(): Response<Unit>
+
+    /** Active stories grouped by person: your own first, then unseen, then seen. */
+    @GET("api/v1/stories/tray/")
+    suspend fun getStoryTray(): Response<List<StoryTrayEntry>>
+
+    /** People search, used to pick viewers for the "except" and "only" story audiences. */
+    @GET("api/v1/people/")
+    suspend fun searchPeople(@Query("search") search: String): Response<PeoplePage>
+
+    /** Shares a photo or video (multipart `file`) or a text story. */
+    @Multipart
+    @POST("api/v1/stories/")
+    suspend fun createStory(
+        @Part("media_type") mediaType: RequestBody,
+        @Part("text") text: RequestBody,
+        @Part("background") background: RequestBody,
+        @Part("audience") audience: RequestBody,
+        @Part("audience_user_ids") audienceUserIds: RequestBody? = null,
+        @Part file: MultipartBody.Part?
+    ): Response<StoryItem>
+
+    @POST("api/v1/stories/{id}/view/")
+    suspend fun markStoryViewed(@Path("id") id: Int): Response<okhttp3.ResponseBody>
+
+    @POST("api/v1/stories/{id}/reply/")
+    suspend fun replyToStory(@Path("id") id: Int, @Body body: StoryReplyRequest): Response<okhttp3.ResponseBody>
+
+    @DELETE("api/v1/stories/{id}/")
+    suspend fun deleteStory(@Path("id") id: Int): Response<Unit>
+
+    @GET("api/v1/notifications/")
+    suspend fun getNotifications(@Query("page") page: Int = 1): Response<NotificationPage>
+
+    @GET("api/v1/notifications/unread-count/")
+    suspend fun getUnreadNotificationCount(): Response<UnreadNotificationCount>
+
+    @POST("api/v1/notifications/{id}/mark-read/")
+    suspend fun markNotificationRead(@Path("id") id: Int): Response<Map<String, Any>>
+
+    @POST("api/v1/notifications/mark-all-read/")
+    suspend fun markAllNotificationsRead(): Response<Map<String, Any>>
+
+    @DELETE("api/v1/notifications/{id}/")
+    suspend fun deleteNotification(@Path("id") id: Int): Response<Unit>
 
     @GET("api/v1/auth/2fa/")
     suspend fun getTwoFactorStatus(): Response<TwoFactorStatus>

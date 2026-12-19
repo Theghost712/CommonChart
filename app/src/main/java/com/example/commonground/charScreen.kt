@@ -1,5 +1,27 @@
 package com.example.commonground
 
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import com.example.commonground.data.local.ForwardDraft
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import com.example.commonground.data.remote.model.ReactionRequest
 import com.example.commonground.R
 import com.example.commonground.i18n.Strings.t
 
@@ -23,12 +45,18 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Done
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.foundation.clickable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.changedToUp
@@ -43,6 +71,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.example.commonground.calls.CallManager
+import com.example.commonground.calls.GroupCallBanner
+import com.example.commonground.calls.GroupCallManager
 import com.example.commonground.core.network.ApiClient
 import com.example.commonground.data.local.MessageLocalStore
 import com.example.commonground.data.local.RoomStyleStore
@@ -73,6 +103,7 @@ import com.example.commonground.data.remote.model.PollVoteRequest
 import com.example.commonground.data.remote.model.SendMessageRequest
 import com.example.commonground.data.remote.model.ShareEventRequest
 import com.google.gson.Gson
+import com.example.commonground.presence.PresenceTracker
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -138,10 +169,43 @@ fun ChatScreen(
     conversationId: Int,
     contactName: String,
     currentUsername: String,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onOpenConversation: (Int, String) -> Unit = { _, _ -> }
 ) {
     var messages by remember { mutableStateOf<List<MessageItem>>(emptyList()) }
     var messageText by remember { mutableStateOf("") }
+    // A message forwarded here waits in the composer; the user still taps Send.
+    LaunchedEffect(conversationId) {
+        ForwardDraft.take(conversationId)?.let { messageText = it }
+    }
+    var forwarding by remember { mutableStateOf<MessageItem?>(null) }
+    var infoMessage by remember { mutableStateOf<MessageItem?>(null) }
+    val chatContext = androidx.compose.ui.platform.LocalContext.current
+    var chatSearchOn by remember { mutableStateOf(false) }
+    var chatSearch by remember { mutableStateOf("") }
+    var showMedia by remember { mutableStateOf(false) }
+    var showContact by remember { mutableStateOf(false) }
+    var muted by remember { mutableStateOf(com.example.commonground.data.local.MuteStore.isMuted(chatContext, conversationId)) }
+    if (showContact) {
+        ContactCardDialog(conversationId = conversationId, fallbackName = contactName, onDismiss = { showContact = false })
+    }
+    if (showMedia) {
+        MediaDialog(messages = messages, onDismiss = { showMedia = false })
+    }
+    infoMessage?.let { message ->
+        MessageInfoDialog(message = message, onDismiss = { infoMessage = null })
+    }
+    forwarding?.let { message ->
+        ForwardDialog(
+            currentId = conversationId,
+            onDismiss = { forwarding = null },
+            onPick = { target ->
+                ForwardDraft.set(target.id, ForwardDraft.textOf(message))
+                forwarding = null
+                onOpenConversation(target.id, target.displayTitle.ifBlank { target.title.orEmpty() })
+            }
+        )
+    }
     var errorMessage by remember { mutableStateOf("") }
     var isLoading by remember { mutableStateOf(true) }
     var isSending by remember { mutableStateOf(false) }
@@ -168,6 +232,11 @@ fun ChatScreen(
     var showStyleSheet by remember { mutableStateOf(false) }
     val roomImage = rememberRoomImage(roomStyle.imageUri)
     val roomContent = roomContentColor(roomStyle, hasImage = roomImage != null)
+    // Message box and send button, as the user styled them for this chat.
+    val composerBox = roomStyle.boxColor?.let { Color(it) } ?: Color.White
+    val composerShape = composerBoxShape(roomStyle.boxShape)
+    val sendColor = roomStyle.sendColor?.let { Color(it) } ?: MaterialTheme.colorScheme.primary
+    val sendShape = sendButtonShape(roomStyle.sendShape)
 
     // Attachments: photos, files, voice notes, locations, events and polls.
     var showAttachMenu by remember { mutableStateOf(false) }
@@ -182,12 +251,16 @@ fun ChatScreen(
     val voiceRecorder = remember { VoiceRecorder(context) }
 
     var typingUser by remember { mutableStateOf<String?>(null) }
+    var liveSocket by remember { mutableStateOf<WebSocket?>(null) }
+    var lastTypingSentAt by remember { mutableStateOf(0L) }
+    val presenceMap by PresenceTracker.people.collectAsState()
     var replyingToMessage by remember { mutableStateOf<MessageItem?>(null) }
     val clipboardManager = LocalClipboardManager.current
 
     // Chat details (type, members, disappearing setting) and the management menu.
     var conversationInfo by remember { mutableStateOf<Conversation?>(null) }
     var showMoreMenu by remember { mutableStateOf(false) }
+    var groupPanel by remember { mutableStateOf<GroupPanel?>(null) }
     var showDisappearing by remember { mutableStateOf(false) }
     var pendingConfirm by remember { mutableStateOf<ChatConfirm?>(null) }
     var actionBusy by remember { mutableStateOf(false) }
@@ -393,6 +466,25 @@ fun ChatScreen(
     }
 
     /** Votes on one poll option. Tapping a chosen option takes that vote back. */
+    fun reactToMessage(message: MessageItem, emoji: String) {
+        // Tapping the emoji you already chose takes it back.
+        val next = if (message.reactions?.mine == emoji) "" else emoji
+        scope.launch {
+            try {
+                val response = ApiClient.service.reactToMessage(conversationId, message.id, ReactionRequest(next))
+                if (response.isSuccessful) {
+                    response.body()?.let { updated ->
+                        messages = messages.map { if (it.id == message.id) it.copy(reactions = updated) else it }
+                    }
+                } else {
+                    errorMessage = "${t(R.string.reaction_failed)} ${t(R.string.http_error, response.code())}"
+                }
+            } catch (e: Exception) {
+                errorMessage = t(R.string.reaction_failed)
+            }
+        }
+    }
+
     fun votePoll(message: MessageItem, optionId: Int) {
         val pollPayload = message.decrypted
         if (message.encrypted && pollPayload != null && pollPayload.type == "poll") {
@@ -436,7 +528,9 @@ fun ChatScreen(
 
     val isGroup = conversationInfo?.conversationType == "group"
     val managedByCommunity = conversationInfo?.let { it.community != null || it.isAnnouncement } ?: false
-    val isOwner = conversationInfo?.members?.firstOrNull { it.user?.username == currentUsername }?.role == "owner"
+    val myRole = conversationInfo?.members?.firstOrNull { it.user?.username == currentUsername }?.role
+    val isOwner = myRole == "owner"
+    val canManageGroup = myRole == "owner" || myRole == "admin"
     val otherUser = if (isGroup) null else conversationInfo?.otherUser
     val otherName = otherUser?.let { it.displayName.ifBlank { it.username } }
 
@@ -592,9 +686,29 @@ fun ChatScreen(
     }
 
     // Keep a live connection open for as long as the screen is shown.
+    // Tell the other person we are typing (throttled), and that we stopped after 3 seconds of no typing.
+    LaunchedEffect(messageText) {
+        val socket = liveSocket ?: return@LaunchedEffect
+        if (messageText.isBlank()) {
+            socket.send("""{"type":"typing","is_typing":false}""")
+            lastTypingSentAt = 0L
+            return@LaunchedEffect
+        }
+        val now = System.currentTimeMillis()
+        if (now - lastTypingSentAt > 2_500L) {
+            socket.send("""{"type":"typing","is_typing":true}""")
+            lastTypingSentAt = now
+        }
+        delay(3_000L)
+        socket.send("""{"type":"typing","is_typing":false}""")
+        lastTypingSentAt = 0L
+    }
+
+    // Keep a live connection open for as long as the screen is shown.
     LaunchedEffect(conversationId) {
+        var typingClear: kotlinx.coroutines.Job? = null
         while (true) {
-            val closeCode = openLiveConnection(conversationId) { event ->
+            val closeCode = openLiveConnection(conversationId, onSocket = { liveSocket = it }) { event ->
                 val incoming = event.message
                 if (event.type == "message.created" && incoming != null) {
                     launch {
@@ -604,12 +718,18 @@ fun ChatScreen(
                             markAsRead(conversationId)
                         }
                     }
-                } else if (event.type == "user_typing") {
+                } else if (event.type == "typing") {
                     if (event.username != null && event.username != currentUsername) {
-                        typingUser = event.username
-                        launch {
-                            delay(3000)
+                        typingClear?.cancel()
+                        if (event.isTyping == false) {
                             typingUser = null
+                        } else {
+                            typingUser = event.username
+                            // Clear the label if no further "typing" event arrives.
+                            typingClear = launch {
+                                delay(4000)
+                                typingUser = null
+                            }
                         }
                     }
                 } else if (event.type == "message.read" || event.type == "message.delivered") {
@@ -670,25 +790,74 @@ fun ChatScreen(
                 )
             } else {
                 TopAppBar(
-                    title = { Text(contactName) },
+                    title = {
+                        if (chatSearchOn) {
+                            ChatSearchField(
+                                query = chatSearch,
+                                onQuery = { chatSearch = it },
+                                onClose = {
+                                    chatSearchOn = false
+                                    chatSearch = ""
+                                }
+                            )
+                        } else Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.clickable(enabled = isGroup) { groupPanel = GroupPanel.INFO }
+                        ) {
+                            UserAvatar(
+                                initials = contactName.take(1).uppercase(),
+                                photoPath = if (isGroup) null else conversationInfo?.members
+                                    ?.firstOrNull { it.user?.username.equals(contactName, ignoreCase = true) }
+                                    ?.user?.avatarUrl,
+                                size = 36.dp
+                            )
+                            Spacer(Modifier.width(10.dp))
+                        Column {
+                            Text(contactName)
+                            // Usernames are case-insensitive here: the title may be capitalised differently.
+                            val presence = presenceMap.entries
+                                .firstOrNull { it.key.equals(contactName, ignoreCase = true) }?.value
+                            val subtitle = when {
+                                presence?.status == "online" -> t(R.string.presence_online)
+                                presence?.lastSeen != null -> t(R.string.presence_last_seen, formatChatTime(presence.lastSeen))
+                                else -> null
+                            }
+                            if (subtitle != null) {
+                                Text(
+                                    text = subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        }
+                    },
                     navigationIcon = {
-                        TextButton(onClick = onBack) {
-                            Text(t(R.string.back))
+                        IconButton(onClick = onBack) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = t(R.string.back),
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
                         }
                     },
                     actions = {
-                        TextButton(onClick = { CallManager.requestStart(conversationId, video = false) }) {
-                            Text(t(R.string.call))
+                        if (!isGroup) {
+                            IconButton(onClick = { CallManager.requestStart(conversationId, video = false) }) {
+                                Icon(Icons.Filled.Call, contentDescription = t(R.string.call), tint = MaterialTheme.colorScheme.onSurface)
+                            }
                         }
-                        TextButton(onClick = { CallManager.requestStart(conversationId, video = true) }) {
-                            Text(t(R.string.video))
+                        IconButton(onClick = { CallManager.requestStart(conversationId, video = true) }) {
+                            Icon(Icons.Filled.Videocam, contentDescription = t(R.string.video), tint = MaterialTheme.colorScheme.onSurface)
                         }
-                        TextButton(onClick = { showStyleSheet = true }) {
-                            Text(t(R.string.style))
+                        if (!isGroup) {
+                            IconButton(onClick = { showStyleSheet = true }) {
+                                Icon(Icons.Filled.Palette, contentDescription = t(R.string.style), tint = MaterialTheme.colorScheme.onSurface)
+                            }
                         }
                         Box {
-                            TextButton(onClick = { showMoreMenu = true }) {
-                                Text("⋮")
+                            IconButton(onClick = { showMoreMenu = true }) {
+                                Icon(Icons.Filled.MoreVert, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface)
                             }
                             ChatMoreMenu(
                                 expanded = showMoreMenu,
@@ -701,7 +870,16 @@ fun ChatScreen(
                                     selectionMode = true
                                     selectedIds = emptySet()
                                 },
+                                muted = muted,
+                                onSearch = { chatSearchOn = true },
+                                onMedia = { showMedia = true },
+                                onMute = { muted = com.example.commonground.data.local.MuteStore.toggle(chatContext, conversationId) },
+                                onViewContact = { showContact = true },
                                 onDisappearing = { showDisappearing = true },
+                                onExport = { exportChat(context, contactName, messages) },
+                                onShortcut = { addChatShortcut(context, conversationId, contactName) },
+                                onVoiceChat = { GroupCallManager.requestJoin(conversationId) },
+                                onReport = { groupPanel = GroupPanel.REPORT },
                                 onConfirm = { pendingConfirm = it }
                             )
                         }
@@ -726,6 +904,7 @@ fun ChatScreen(
                     .imePadding()
             ) {
                 EncryptionNotice()
+                if (isGroup) GroupCallBanner(conversationId)
 
                 when {
                     isLoading -> Box(
@@ -778,12 +957,16 @@ fun ChatScreen(
                         // Encrypted poll votes are tallied into their poll, so they aren't shown on their own.
                         val visible = messages
                             .filter { it.decrypted?.type != "poll_vote" }
+                            .filter { chatSearch.isBlank() || messageSearchText(it).contains(chatSearch, ignoreCase = true) }
                             .map { withPollState(messages, it, currentUsername) }
                         items(visible, key = { it.id }) { message ->
                             MessageBubble(
                                 message = message,
                                 isMine = message.senderUsername == currentUsername,
                                 onPollOption = { optionId -> votePoll(message, optionId) },
+                                onReact = { emoji -> reactToMessage(message, emoji) },
+                                onForward = { forwarding = it },
+                                onInfo = { infoMessage = it },
                                 onCopy = { text ->
                                     clipboardManager.setText(AnnotatedString(text))
                                 },
@@ -967,29 +1150,41 @@ fun ChatScreen(
                             TextButton(onClick = { cancelRecording() }) { Text(t(R.string.cancel)) }
                         }
                     } else {
-                        OutlinedTextField(
+                        TextField(
                             value = messageText,
                             onValueChange = { messageText = it },
                             modifier = Modifier.weight(1f),
+                            shape = composerShape,
                             placeholder = { Text(t(R.string.message_placeholder)) },
                             minLines = 1,
-                            maxLines = 8
+                            maxLines = 8,
+                            colors = TextFieldDefaults.colors(
+                                focusedContainerColor = composerBox,
+                                unfocusedContainerColor = composerBox,
+                                disabledContainerColor = composerBox,
+                                focusedIndicatorColor = Color.Transparent,
+                                unfocusedIndicatorColor = Color.Transparent,
+                                disabledIndicatorColor = Color.Transparent,
+                                focusedTextColor = readableOn(composerBox),
+                                unfocusedTextColor = readableOn(composerBox),
+                                cursorColor = readableOn(composerBox)
+                            )
                         )
                     }
 
                     Spacer(modifier = Modifier.width(8.dp))
 
                     if (messageText.isBlank() && recordLocked) {
-                        Button(onClick = { stopAndSendRecording() }) { Text(t(R.string.send)) }
+                        SendFab(enabled = true, onClick = { stopAndSendRecording() }, color = sendColor, shape = sendShape)
                     } else if (messageText.isBlank()) {
                         // WhatsApp-style: hold to record, let go to send, slide left to cancel, slide up to lock.
                         Box(
                             modifier = Modifier
                                 .size(48.dp)
-                                .clip(CircleShape)
+                                .clip(sendShape)
                                 .background(
                                     if (isRecording) MaterialTheme.colorScheme.error
-                                    else MaterialTheme.colorScheme.primary
+                                    else sendColor
                                 )
                                 .pointerInput(Unit) {
                                     awaitEachGesture {
@@ -1030,13 +1225,15 @@ fun ChatScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             MicIcon(
-                                tint = MaterialTheme.colorScheme.onPrimary,
+                                tint = readableOn(sendColor),
                                 modifier = Modifier.size(22.dp)
                             )
                         }
                     } else {
-                        Button(
+                        SendFab(
                             enabled = !isSending && !isLoading,
+                            color = sendColor,
+                            shape = sendShape,
                             onClick = {
                                 val textToSend = messageText.trim()
                                 scope.launch {
@@ -1054,9 +1251,7 @@ fun ChatScreen(
                                     }
                                 }
                             }
-                        ) {
-                            Text(t(R.string.send))
-                        }
+                        )
                     }
                 }
                 } else {
@@ -1109,6 +1304,40 @@ fun ChatScreen(
             },
             onDismiss = { pendingDelete = null }
         )
+    }
+
+    when (groupPanel) {
+        GroupPanel.INFO -> GroupInfoSheet(
+            title = contactName,
+            members = conversationInfo?.members ?: emptyList(),
+            canManage = canManageGroup,
+            mutedUntil = conversationInfo?.myMutedUntil,
+            onOpen = { groupPanel = it },
+            onTheme = {
+                groupPanel = null
+                showStyleSheet = true
+            },
+            onDismiss = { groupPanel = null }
+        )
+        GroupPanel.ADD_MEMBERS -> AddMembersDialog(
+            conversationId = conversationId,
+            existingUserIds = conversationInfo?.members?.mapNotNull { it.user?.id }?.toSet() ?: emptySet(),
+            onAdded = {
+                groupPanel = null
+                scope.launch { conversationInfo = ApiClient.service.getConversation(conversationId).body() ?: conversationInfo }
+            },
+            onDismiss = { groupPanel = null }
+        )
+        GroupPanel.INVITE -> InviteLinkDialog(conversationId, canManage = canManageGroup, onDismiss = { groupPanel = null })
+        GroupPanel.MEDIA -> GroupMediaDialog(messages, onDismiss = { groupPanel = null })
+        GroupPanel.SEARCH -> ChatSearchDialog(messages, onDismiss = { groupPanel = null })
+        GroupPanel.MUTE -> MuteDialog(
+            conversationId = conversationId,
+            onChanged = { muted -> conversationInfo = conversationInfo?.copy(myMutedUntil = muted) },
+            onDismiss = { groupPanel = null }
+        )
+        GroupPanel.REPORT -> ReportGroupDialog(conversationId, onDismiss = { groupPanel = null })
+        null -> Unit
     }
 
     if (showStyleSheet) {
@@ -1175,12 +1404,150 @@ private fun keepMyVotes(previous: ChatPoll?, fresh: ChatPoll): ChatPoll =
         }
     )
 
+/** The text a chat search looks through: the opened text for encrypted messages, the body otherwise. */
+private fun messageSearchText(message: MessageItem): String =
+    if (message.encrypted) message.decrypted?.text.orEmpty() else message.body
+
+/** The search box that replaces the chat title while searching. */
+@Composable
+private fun ChatSearchField(query: String, onQuery: (String) -> Unit, onClose: () -> Unit) {
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    OutlinedTextField(
+        value = query,
+        onValueChange = { onQuery(it.take(80)) },
+        singleLine = true,
+        placeholder = { Text(t(R.string.chat_search_hint)) },
+        trailingIcon = {
+            IconButton(onClick = onClose) {
+                Icon(Icons.Filled.Close, contentDescription = t(R.string.close))
+            }
+        },
+        modifier = Modifier.fillMaxWidth().focusRequester(focus)
+    )
+}
+
+/** Photos, videos, voice messages and files in this chat, newest first. */
+@Composable
+private fun MediaDialog(messages: List<MessageItem>, onDismiss: () -> Unit) {
+    val media = messages.filter { !it.isDeleted && it.kind in listOf("photo", "video", "voice", "file") }.reversed()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(t(R.string.chat_media)) },
+        text = {
+            if (media.isEmpty()) {
+                Text(t(R.string.media_empty))
+            } else {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    media.forEach { item ->
+                        val label = when (item.kind) {
+                            "photo" -> t(R.string.photo)
+                            "video" -> t(R.string.video)
+                            "voice" -> t(R.string.media_voice)
+                            else -> t(R.string.file)
+                        }
+                        Text(
+                            text = "$label · ${sentLabel(item.createdAt)}",
+                            fontSize = 15.sp,
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(t(R.string.info_close)) } }
+    )
+}
+
+/** Formats a message's send time, such as "19 Dec 2026, 01:20". */
+private fun sentLabel(iso: String?): String = iso?.let {
+    try {
+        java.time.OffsetDateTime.parse(it).atZoneSameInstant(java.time.ZoneId.systemDefault())
+            .format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm"))
+    } catch (e: Exception) {
+        ""
+    }
+}.orEmpty()
+
+/** Message info: when the message was sent and how far it has got. */
+@Composable
+private fun MessageInfoDialog(message: MessageItem, onDismiss: () -> Unit) {
+    val sent = message.createdAt?.let {
+        try {
+            java.time.OffsetDateTime.parse(it).atZoneSameInstant(java.time.ZoneId.systemDefault())
+                .format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm"))
+        } catch (e: Exception) {
+            ""
+        }
+    }.orEmpty()
+    val status = when (message.status) {
+        "read" -> t(R.string.info_read, message.readCount)
+        "delivered" -> t(R.string.info_delivered)
+        else -> t(R.string.info_sent)
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(t(R.string.message_info)) },
+        text = {
+            Column {
+                if (sent.isNotBlank()) {
+                    Text(t(R.string.info_sent_at), fontWeight = FontWeight.SemiBold)
+                    Text(sent, modifier = Modifier.padding(bottom = 12.dp))
+                }
+                Text(t(R.string.info_status), fontWeight = FontWeight.SemiBold)
+                Text(status)
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(t(R.string.info_close)) } }
+    )
+}
+
+/** Lists the other chats so the user can choose where a forwarded message goes. */
+@Composable
+private fun ForwardDialog(currentId: Int, onDismiss: () -> Unit, onPick: (Conversation) -> Unit) {
+    var chats by remember { mutableStateOf<List<Conversation>?>(null) }
+    LaunchedEffect(currentId) {
+        chats = try {
+            ApiClient.service.getConversations().body()?.results?.filter { it.id != currentId }.orEmpty()
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(t(R.string.forward_to)) },
+        text = {
+            val list = chats
+            when {
+                list == null -> CircularProgressIndicator()
+                list.isEmpty() -> Text(t(R.string.forward_empty))
+                else -> Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    list.forEach { chat ->
+                        Text(
+                            text = chat.displayTitle.ifBlank { chat.title.orEmpty() },
+                            fontSize = 16.sp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onPick(chat) }
+                                .padding(vertical = 12.dp)
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(t(R.string.cancel)) } }
+    )
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MessageBubble(
     message: MessageItem,
     isMine: Boolean,
     onPollOption: (Int) -> Unit,
+    onReact: (String) -> Unit = {},
+    onForward: (MessageItem) -> Unit = {},
+    onInfo: (MessageItem) -> Unit = {},
     onCopy: (String) -> Unit = {},
     onReply: (MessageItem) -> Unit = {},
     onDelete: (MessageItem) -> Unit = {},
@@ -1291,10 +1658,68 @@ private fun MessageBubble(
                 }
             }
         }
+        // Reaction chips sit on the bottom edge of the bubble, as in WhatsApp.
+        message.reactions?.takeIf { it.counts.isNotEmpty() }?.let { reactions ->
+            Surface(
+                modifier = Modifier
+                    .align(if (isMine) Alignment.BottomEnd else Alignment.BottomStart)
+                    .padding(horizontal = 8.dp),
+                shape = RoundedCornerShape(12.dp),
+                tonalElevation = 3.dp,
+                color = MaterialTheme.colorScheme.surface
+            ) {
+                Text(
+                    text = reactions.counts.joinToString(" ") { if (it.count > 1) "${it.emoji}${it.count}" else it.emoji },
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            }
+        }
         DropdownMenu(
             expanded = showMenu,
             onDismissRequest = { showMenu = false }
         ) {
+            // Quick reactions, like WhatsApp's bar at the top of the message menu.
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                listOf("👍", "❤️", "😂", "😮", "😢", "🙏").forEach { emoji ->
+                    Text(
+                        text = emoji,
+                        fontSize = 24.sp,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(
+                                if (message.reactions?.mine == emoji) MaterialTheme.colorScheme.primaryContainer else Color.Transparent
+                            )
+                            .clickable {
+                                showMenu = false
+                                onReact(emoji)
+                            }
+                            .padding(6.dp)
+                    )
+                }
+            }
+            HorizontalDivider()
+            if (isMine) {
+                DropdownMenuItem(
+                    text = { Text(t(R.string.message_info)) },
+                    onClick = {
+                        showMenu = false
+                        onInfo(message)
+                    }
+                )
+            }
+            if (ForwardDraft.textOf(message).isNotBlank()) {
+                DropdownMenuItem(
+                    text = { Text(t(R.string.forward_message)) },
+                    onClick = {
+                        showMenu = false
+                        onForward(message)
+                    }
+                )
+            }
             DropdownMenuItem(
                 text = { Text(t(R.string.copy_text)) },
                 onClick = {
@@ -1401,6 +1826,7 @@ private suspend fun markAsRead(conversationId: Int) {
  */
 private suspend fun openLiveConnection(
     conversationId: Int,
+    onSocket: (WebSocket?) -> Unit = {},
     onEvent: (ChatSocketEvent) -> Unit
 ): Int {
     val ticket = try {
@@ -1421,10 +1847,17 @@ private suspend fun openLiveConnection(
     return suspendCancellableCoroutine { continuation ->
         val finished = AtomicBoolean(false)
         fun finish(code: Int) {
-            if (finished.compareAndSet(false, true)) continuation.resume(code)
+            if (finished.compareAndSet(false, true)) {
+                onSocket(null)
+                continuation.resume(code)
+            }
         }
 
         val socket = ApiClient.httpClient.newWebSocket(request, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                onSocket(webSocket)
+            }
+
             override fun onMessage(webSocket: WebSocket, text: String) {
                 val event = try {
                     gson.fromJson(text, ChatSocketEvent::class.java)
@@ -1450,6 +1883,8 @@ private suspend fun openLiveConnection(
         continuation.invokeOnCancellation {
             socket.cancel()
             finished.set(true)
+            onSocket(null)
         }
     }
 }
+

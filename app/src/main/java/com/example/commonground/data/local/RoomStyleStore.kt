@@ -17,7 +17,15 @@ data class RoomStyle(
     /** Background colour as an ARGB int. Null means the theme default. */
     val backgroundColor: Int? = null,
     /** A picked image (content:// URI string). When set, it is drawn over the colour. */
-    val imageUri: String? = null
+    val imageUri: String? = null,
+    /** Message box fill as an ARGB int. Null means white. */
+    val boxColor: Int? = null,
+    /** Message box corners: "pill", "rounded" or "square". Null means "pill". */
+    val boxShape: String? = null,
+    /** Send button fill as an ARGB int. Null means the app's accent colour. */
+    val sendColor: Int? = null,
+    /** Send button corners: "circle", "rounded" or "square". Null means "circle". */
+    val sendShape: String? = null
 )
 
 /** What a room looks like before anyone customises it. */

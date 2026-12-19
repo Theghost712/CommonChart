@@ -29,6 +29,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.ImageBitmap
@@ -38,6 +42,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import com.example.commonground.data.local.DEFAULT_ROOM_COLOR
 import com.example.commonground.data.local.DEFAULT_ROOM_STYLE
@@ -61,6 +66,78 @@ private val RoomPalette = listOf(
     Color(0xFF141B2D),
     Color(0xFF1F3B2D)
 )
+
+/** Message box fills offered in the style sheet. */
+val ComposerBoxPalette = listOf(
+    Color(0xFFFFFFFF),
+    Color(0xFFF0F2F5),
+    Color(0xFFFFF4E0),
+    Color(0xFFE0F5EC),
+    Color(0xFFEDE7FA),
+    Color(0xFF2F3A4A),
+    Color(0xFF1F2C34)
+)
+
+/** Send button fills offered in the style sheet. */
+val SendButtonPalette = listOf(
+    Color(0xFF6554D9),
+    Color(0xFF00A884),
+    Color(0xFF1D9BF0),
+    Color(0xFFF97316),
+    Color(0xFFE11D48),
+    Color(0xFF202033)
+)
+
+/** Shapes for the message box, keyed by the names stored in [RoomStyle.boxShape]. */
+fun composerBoxShape(name: String?): Shape = when (name) {
+    "rounded" -> RoundedCornerShape(16.dp)
+    "square" -> RoundedCornerShape(4.dp)
+    else -> RoundedCornerShape(50) // pill
+}
+
+/** Shapes for the send button, keyed by the names stored in [RoomStyle.sendShape]. */
+fun sendButtonShape(name: String?): Shape = when (name) {
+    "rounded" -> RoundedCornerShape(14.dp)
+    "square" -> RoundedCornerShape(4.dp)
+    else -> CircleShape
+}
+
+/** Text colour that reads on a fill colour: white on dark fills, black on light ones. */
+fun readableOn(fill: Color): Color = if (fill.luminance() < 0.5f) Color.White else Color.Black
+
+/** The round (or shaped) send button that replaces the text "Send" in the chat composer. */
+@Composable
+fun SendFab(enabled: Boolean, onClick: () -> Unit, color: Color, shape: Shape, modifier: Modifier = Modifier) {
+    val label = t(R.string.send)
+    Box(
+        modifier = modifier
+            .size(48.dp)
+            .clip(shape)
+            .background(if (enabled) color else color.copy(alpha = 0.4f))
+            .clickable(enabled = enabled, onClick = onClick)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center
+    ) {
+        SendIcon(tint = readableOn(color), modifier = Modifier.size(22.dp))
+    }
+}
+
+/** A paper-plane send arrow, drawn so no icon library is needed. */
+@Composable
+fun SendIcon(tint: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val path = Path().apply {
+            moveTo(w * 0.12f, h * 0.2f)
+            lineTo(w * 0.9f, h * 0.5f)
+            lineTo(w * 0.12f, h * 0.8f)
+            lineTo(w * 0.3f, h * 0.5f)
+            close()
+        }
+        drawPath(path, color = tint)
+    }
+}
 
 /**
  * Text colour that stays readable on the room background.
@@ -249,6 +326,35 @@ fun RoomStyleSheet(
 
             HorizontalDivider()
 
+            Text(t(R.string.room_message_box), style = MaterialTheme.typography.titleSmall)
+            SwatchRow(
+                palette = ComposerBoxPalette,
+                selected = style.boxColor ?: ComposerBoxPalette.first().toArgb(),
+                onPick = { onChange(style.copy(boxColor = it)) }
+            )
+            ShapeRow(
+                options = listOf("pill" to R.string.shape_pill, "rounded" to R.string.shape_rounded, "square" to R.string.shape_square),
+                selected = style.boxShape ?: "pill",
+                onPick = { onChange(style.copy(boxShape = it)) }
+            )
+
+            Text(t(R.string.room_send_button), style = MaterialTheme.typography.titleSmall)
+            SwatchRow(
+                palette = SendButtonPalette,
+                selected = style.sendColor ?: SendButtonPalette.first().toArgb(),
+                onPick = { onChange(style.copy(sendColor = it)) }
+            )
+            ShapeRow(
+                options = listOf("circle" to R.string.shape_circle, "rounded" to R.string.shape_rounded, "square" to R.string.shape_square),
+                selected = style.sendShape ?: "circle",
+                onPick = { onChange(style.copy(sendShape = it)) }
+            )
+
+            Text(t(R.string.room_preview), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            ComposerPreview(style)
+
+            HorizontalDivider()
+
             TextButton(
                 onClick = { onChange(DEFAULT_ROOM_STYLE) },
                 modifier = Modifier.fillMaxWidth()
@@ -258,6 +364,85 @@ fun RoomStyleSheet(
         }
     }
 }
+
+/** A row of colour swatches; the selected one shows a dot. Null selection means the default. */
+@Composable
+private fun SwatchRow(palette: List<Color>, selected: Int?, onPick: (Int) -> Unit) {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        items(palette) { swatch ->
+            val isSelected = selected == swatch.toArgb()
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(swatch)
+                    .clickable { onPick(swatch.toArgb()) },
+                contentAlignment = Alignment.Center
+            ) {
+                if (isSelected) {
+                    Box(
+                        modifier = Modifier
+                            .size(14.dp)
+                            .clip(CircleShape)
+                            .background(readableOn(swatch))
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShapeRow(options: List<Pair<String, Int>>, selected: String, onPick: (String) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        options.forEach { (key, label) ->
+            FilterChip(
+                selected = selected == key,
+                onClick = { onPick(key) },
+                label = { Text(t(label)) }
+            )
+        }
+    }
+}
+
+/** A small mock of the message box and send button, so the choices can be seen before leaving the sheet. */
+@Composable
+private fun ComposerPreview(style: RoomStyle) {
+    val box = style.boxColor?.let { Color(it) } ?: Color.White
+    val send = style.sendColor?.let { Color(it) } ?: Color(0xFF6554D9)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(DEFAULT_ROOM_COLOR_COMPOSE)
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .height(44.dp)
+                .clip(composerBoxShape(style.boxShape))
+                .background(box)
+                .padding(horizontal = 16.dp),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            Text(t(R.string.room_preview_message), color = readableOn(box), fontSize = 14.sp)
+        }
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(sendButtonShape(style.sendShape))
+                .background(send),
+            contentAlignment = Alignment.Center
+        ) {
+            SendIcon(tint = Color.White, modifier = Modifier.size(20.dp))
+        }
+    }
+}
+
+private val DEFAULT_ROOM_COLOR_COMPOSE = Color(0xFFECE5DD)
 
 private val DOODLE_TILE = 96.dp
 
