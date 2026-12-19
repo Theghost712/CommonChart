@@ -22,6 +22,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import com.example.commonground.data.remote.model.ReactionRequest
+import com.example.commonground.data.remote.model.MessageReactions
 import com.example.commonground.R
 import com.example.commonground.i18n.Strings.t
 
@@ -818,6 +819,27 @@ fun ChatScreen(
                         messages = messages.map { m ->
                             val ours = m.senderUsername == currentUsername
                             if (ours && m.id in affected && (newStatus == "read" || m.status == "sent")) m.copy(status = newStatus) else m
+                        }
+                    }
+                } else if (event.type == "message.reactions") {
+                    // Someone reacted to a message: refresh the counts, keeping this viewer's own emoji.
+                    val messageId = event.messageId
+                    val fresh = event.reactions
+                    if (messageId != null && fresh != null) {
+                        launch {
+                            messages = messages.map {
+                                if (it.id == messageId) it.copy(reactions = MessageReactions(mine = it.reactions?.mine, counts = fresh.counts)) else it
+                            }
+                        }
+                    }
+                } else if (event.type == "message.deleted") {
+                    // Someone deleted a message for everyone: show it as deleted here too.
+                    val messageId = event.messageId
+                    if (messageId != null) {
+                        launch {
+                            messages = messages.map {
+                                if (it.id == messageId) it.copy(isDeleted = true, body = "", mediaUrl = null) else it
+                            }
                         }
                     }
                 } else if (event.type == "poll.updated") {
