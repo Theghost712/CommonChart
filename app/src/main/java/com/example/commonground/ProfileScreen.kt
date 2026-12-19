@@ -55,6 +55,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -84,6 +85,8 @@ import com.example.commonground.data.remote.model.PasswordChangeRequest
 import com.example.commonground.data.remote.model.ProfileUpdate
 import com.example.commonground.data.remote.model.TwoFactorStatus
 import com.example.commonground.data.remote.model.UserProfile
+import com.example.commonground.data.remote.model.AccountDeleteRequest
+import com.example.commonground.data.auth.SessionManager
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 import kotlinx.coroutines.CancellationException
@@ -134,8 +137,28 @@ fun ProfileScreen(onLogout: () -> Unit, onOpenTool: (MessagesTool) -> Unit = {})
     var loadAttempt by remember { mutableIntStateOf(0) }
     var page by remember { mutableStateOf(SettingsPage.ROOT) }
     var notice by remember { mutableStateOf("") }
+    var confirmSignOut by remember { mutableStateOf(false) }
+    // Sign out always asks first: it removes this account's messages and keys from the phone.
+    val askSignOut: () -> Unit = { confirmSignOut = true }
 
     BackHandler(enabled = page != SettingsPage.ROOT) { page = SettingsPage.ROOT }
+
+    if (confirmSignOut) {
+        AlertDialog(
+            onDismissRequest = { confirmSignOut = false },
+            title = { Text(t(R.string.sign_out_confirm_title)) },
+            text = { Text(t(R.string.sign_out_confirm_body)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmSignOut = false
+                    onLogout()
+                }) { Text(t(R.string.sign_out), color = DangerColor) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmSignOut = false }) { Text(t(R.string.cancel)) }
+            }
+        )
+    }
 
     LaunchedEffect(loadAttempt) {
         loading = true
@@ -198,7 +221,7 @@ fun ProfileScreen(onLogout: () -> Unit, onOpenTool: (MessagesTool) -> Unit = {})
                     notice = ""
                     page = target
                 },
-                onSignOut = onLogout,
+                onSignOut = askSignOut,
                 onOpenTool = onOpenTool
             )
 
@@ -237,7 +260,8 @@ fun ProfileScreen(onLogout: () -> Unit, onOpenTool: (MessagesTool) -> Unit = {})
                 p = current,
                 twoFactor = twoFactor,
                 onBack = { page = SettingsPage.ROOT },
-                onSignOut = onLogout
+                onSignOut = askSignOut,
+                onAccountDeleted = onLogout
             )
         }
     }
@@ -837,7 +861,8 @@ private fun SettingsAccountPage(
     p: UserProfile,
     twoFactor: TwoFactorStatus?,
     onBack: () -> Unit,
-    onSignOut: () -> Unit
+    onSignOut: () -> Unit,
+    onAccountDeleted: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
     var currentPassword by remember { mutableStateOf("") }
@@ -848,6 +873,7 @@ private fun SettingsAccountPage(
     var messageIsError by remember { mutableStateOf(false) }
     var showBackup by remember { mutableStateOf(false) }
     var backupNotice by remember { mutableStateOf("") }
+    var showDelete by remember { mutableStateOf(false) }
 
     fun changePassword() {
         when {
@@ -896,7 +922,7 @@ private fun SettingsAccountPage(
     SettingsSubPage(title = t(R.string.account), onBack = onBack) {
         SettingsGroup {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                SettingsInfo("Username", "@${p.username}")
+                SettingsInfo(t(R.string.username), "@${p.username}")
                 SettingsInfo(t(R.string.email), p.email.ifBlank { "—" })
                 SettingsInfo(
                     t(R.string.two_step),
@@ -961,6 +987,23 @@ private fun SettingsAccountPage(
         OutlinedButton(onClick = onSignOut, modifier = Modifier.fillMaxWidth()) {
             Text(t(R.string.sign_out), color = DangerColor)
         }
+
+        TextButton(onClick = { showDelete = true }, modifier = Modifier.fillMaxWidth()) {
+            Text(t(R.string.delete_account), color = DangerColor)
+        }
+    }
+
+    if (showDelete) {
+        DeleteAccountDialog(
+            needsCode = twoFactor?.enabled == true,
+            onDismiss = { showDelete = false },
+            onDeleted = {
+                showDelete = false
+                // The account is gone: stop using its session before the sign-out clean-up runs.
+                SessionManager.clearSession()
+                onAccountDeleted()
+            }
+        )
     }
 
     if (showBackup) {
@@ -972,6 +1015,96 @@ private fun SettingsAccountPage(
             }
         )
     }
+}
+
+/**
+ * Permanently deletes the account on the server. The server asks for the password,
+ * a two-step code when that is on, and the word DELETE.
+ */
+@Composable
+private fun DeleteAccountDialog(needsCode: Boolean, onDismiss: () -> Unit, onDeleted: () -> Unit) {
+    var password by remember { mutableStateOf("") }
+    var code by remember { mutableStateOf("") }
+    var confirm by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text(t(R.string.delete_account)) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(t(R.string.delete_account_body))
+                SettingsPasswordField(t(R.string.current_password), password) {
+                    password = it
+                    error = ""
+                }
+                if (needsCode) {
+                    OutlinedTextField(
+                        value = code,
+                        onValueChange = {
+                            code = it.take(32)
+                            error = ""
+                        },
+                        label = { Text(t(R.string.delete_account_code)) },
+                        singleLine = true,
+                        enabled = !busy,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                OutlinedTextField(
+                    value = confirm,
+                    onValueChange = {
+                        confirm = it.take(10)
+                        error = ""
+                    },
+                    label = { Text(t(R.string.delete_account_type)) },
+                    singleLine = true,
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (error.isNotBlank()) {
+                    Text(error, color = MaterialTheme.colorScheme.error)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !busy && confirm.trim().equals("DELETE", ignoreCase = true) && (!needsCode || code.isNotBlank()),
+                onClick = {
+                    scope.launch {
+                        busy = true
+                        error = ""
+                        try {
+                            ApiClient.service.getCsrfToken()
+                            val response = ApiClient.account.deleteAccount(
+                                AccountDeleteRequest(password = password, code = code.trim(), confirm = "DELETE")
+                            )
+                            if (response.isSuccessful) {
+                                onDeleted()
+                            } else {
+                                error = settingsFirstError(response)
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            error = e.message ?: t(R.string.connection_error)
+                        } finally {
+                            busy = false
+                        }
+                    }
+                }
+            ) { Text(if (busy) t(R.string.deleting) else t(R.string.delete_account_button), color = DangerColor) }
+        },
+        dismissButton = {
+            TextButton(enabled = !busy, onClick = onDismiss) { Text(t(R.string.cancel)) }
+        }
+    )
 }
 
 // ---------------------------------------------------------------------------

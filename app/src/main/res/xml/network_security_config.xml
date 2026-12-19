@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Release builds talk to the server over https only.
+    Debug builds have their own copy of this file (src/debug/res/xml) that also allows
+    plain http, for a development server on the local Wi-Fi.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+</network-security-config>

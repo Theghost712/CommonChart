@@ -6,6 +6,7 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.Log
 import com.example.commonground.core.network.ApiClient
+import com.example.commonground.data.auth.SessionManager
 import com.example.commonground.data.remote.model.E2eeBackupUpload
 import com.example.commonground.data.remote.model.E2eeDeviceRequest
 import com.example.commonground.data.remote.model.E2eeKeyEnvelope
@@ -38,7 +39,7 @@ import javax.crypto.spec.SecretKeySpec
  * - Secrets on the phone are sealed with a non-exportable Android Keystore key.
  * - The key backup is sealed with a key derived from the user's backup PIN (PBKDF2-HMAC-SHA256).
  *
- * Phase 1 covers text only. Media, polls, locations and shares are still sent without encryption.
+ * Text, photos, voice notes, files, locations, events and polls are all sent encrypted.
  */
 object E2ee {
 
@@ -52,6 +53,9 @@ object E2ee {
     private const val SALT_BYTES = 16
     private const val PBKDF2_ITERATIONS = 600_000
     const val MIN_PIN_LENGTH = 6
+
+    /** Marks a v2 text message: a control character no keyboard can type, then the JSON payload. */
+    private const val TEXT_V2 = "\u0001"
     private val BLOB_AAD = "blob|v1".toByteArray(Charsets.UTF_8)
 
     private val secureRandom = SecureRandom()
@@ -108,6 +112,30 @@ object E2ee {
 
     fun hasLocalIdentity(): Boolean = prefs().contains("identity")
 
+    /**
+     * True when this phone holds an identity key it can actually open. A key copied from another
+     * phone (or left after the Keystore was reset) can't be opened: it is cleared here, so the
+     * app offers the key backup instead of failing silently later.
+     */
+    fun hasUsableIdentity(): Boolean {
+        val sealed = prefs().getString("identity", null) ?: return false
+        return try {
+            openLocal(sealed)
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "This phone's encryption keys can't be opened; clearing them", e)
+            wipeLocal()
+            false
+        }
+    }
+
+    /** Deletes every key and chat key on this phone (sign-out, or a different account signing in). */
+    @Synchronized
+    fun wipeLocal() {
+        keyCache.clear()
+        prefs().edit().clear().commit()
+    }
+
     @Synchronized
     private fun ensureIdentity(): ByteArray {
         prefs().getString("identity", null)?.let { return openLocal(it) }
@@ -121,6 +149,7 @@ object E2ee {
     private fun latestLocalEpoch(conversationId: Int): Int = prefs().getInt("latest_$conversationId", 0)
 
     private fun storeChatKey(conversationId: Int, epoch: Int, key: ByteArray) {
+        keyCache[chatKeyName(conversationId, epoch)] = key
         val index = prefs().getStringSet("chat_index", emptySet()).orEmpty().toMutableSet()
         index.add("$conversationId:$epoch")
         val editor = prefs().edit()
@@ -132,8 +161,16 @@ object E2ee {
         editor.apply()
     }
 
-    private fun loadChatKey(conversationId: Int, epoch: Int): ByteArray? =
-        prefs().getString(chatKeyName(conversationId, epoch), null)?.let { openLocal(it) }
+    /** Opened chat keys, so showing a chat doesn't ask the Keystore once per message. */
+    private val keyCache = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
+
+    private fun loadChatKey(conversationId: Int, epoch: Int): ByteArray? {
+        val name = chatKeyName(conversationId, epoch)
+        keyCache[name]?.let { return it }
+        val key = prefs().getString(name, null)?.let { openLocal(it) } ?: return null
+        keyCache[name] = key
+        return key
+    }
 
     // ------------------------------------------------------------------ devices
 
@@ -274,9 +311,38 @@ object E2ee {
         return b64(iv + cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8)))
     }
 
-    /** Seals a structured message payload with the chat key. */
+    /** Seals a structured message payload with the chat key, stamped with the sender and a message id. */
     fun sealPayload(conversationId: Int, epoch: Int, payload: SealedPayload): String =
-        encryptText(conversationId, epoch, gson.toJson(payload))
+        encryptText(conversationId, epoch, gson.toJson(stamp(payload)))
+
+    /**
+     * Seals a text message. New text messages are a payload too (marked by [TEXT_V2]), so they carry
+     * the sender, a message id and the message they reply to. Older text messages are plain text.
+     */
+    fun sealText(conversationId: Int, epoch: Int, text: String, replyTo: ReplyRef? = null): String =
+        encryptText(
+            conversationId,
+            epoch,
+            TEXT_V2 + gson.toJson(stamp(SealedPayload(type = "text", text = text, replyTo = replyTo)))
+        )
+
+    /** Opens a text message: a v2 payload, or a plain-text message from before v2 (payload is null then). */
+    fun openText(conversationId: Int, epoch: Int, sealed: String): Pair<String, SealedPayload?>? {
+        val plain = decryptText(conversationId, epoch, sealed) ?: return null
+        if (!plain.startsWith(TEXT_V2)) return plain to null
+        return try {
+            val payload = gson.fromJson(plain.substring(TEXT_V2.length), SealedPayload::class.java)
+            if (payload == null) null else payload.text to payload
+        } catch (e: Exception) {
+            Log.w(TAG, "Unreadable text payload in chat $conversationId", e)
+            null
+        }
+    }
+
+    private fun stamp(payload: SealedPayload): SealedPayload = payload.copy(
+        senderId = SessionManager.currentUserId,
+        mid = payload.mid.ifBlank { UUID.randomUUID().toString() }
+    )
 
     /** Opens a sealed payload, or returns null if it can't be read on this phone. */
     fun openPayload(conversationId: Int, epoch: Int, sealed: String): SealedPayload? =

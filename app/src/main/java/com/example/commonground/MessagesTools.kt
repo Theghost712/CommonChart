@@ -254,7 +254,7 @@ private suspend fun sendBroadcastTo(userId: Int, text: String): Boolean = try {
     val conversation = ApiClient.service.startDirectConversation(StartDirectRequest(userId)).body()
         ?: return false
     val epoch = E2ee.prepareChat(conversation.id) ?: return false
-    val ciphertext = E2ee.encryptText(conversation.id, epoch, text)
+    val ciphertext = E2ee.sealText(conversation.id, epoch, text)
     ApiClient.service.sendMessage(
         conversation.id,
         SendMessageRequest(body = "", encrypted = true, ciphertext = ciphertext, keyEpoch = epoch)
