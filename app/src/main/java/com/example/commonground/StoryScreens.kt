@@ -74,6 +74,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.commonground.core.network.ApiClient
 import com.example.commonground.data.remote.model.StoryItem
+import com.example.commonground.data.remote.model.StoryReactionRequest
 import com.example.commonground.data.remote.model.StoryReplyRequest
 import com.example.commonground.data.remote.model.StoryTrayEntry
 import com.example.commonground.data.remote.model.PersonSearchItem
@@ -93,10 +94,24 @@ import androidx.compose.material3.IconButton
 import java.time.OffsetDateTime
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.text.TextStyle
+import android.graphics.BitmapFactory
 
 private val StoryInk: Color @Composable get() = appInk
 private val StoryMuted: Color @Composable get() = appMuted
-private val StoryAccent = Color(0xFF6554D9)
+internal val StoryAccent = Color(0xFF6554D9)
 private val StoryUnseen = Color(0xFF6554D9)
 
 /** WhatsApp green, used only on the Updates tab (rings, add badge, camera and pencil buttons). */
@@ -104,13 +119,19 @@ val UpdatesGreen = Color(0xFF25D366)
 private val StorySeen = Color(0xFFC9C9D6)
 
 /** Background colours for text stories; the keys match Story.BACKGROUNDS on the server. */
-private val STORY_BACKGROUNDS = linkedMapOf(
+internal val STORY_BACKGROUNDS = linkedMapOf(
     "violet" to Color(0xFF6554D9),
     "sunset" to Color(0xFFF97316),
     "ocean" to Color(0xFF0EA5E9),
     "forest" to Color(0xFF16A34A),
     "night" to Color(0xFF1E293B),
     "rose" to Color(0xFFE11D48),
+    "sun" to Color(0xFFEAB308),
+    "mint" to Color(0xFF14B8A6),
+    "plum" to Color(0xFF86198F),
+    "sand" to Color(0xFFC2A878),
+    "navy" to Color(0xFF1E3A8A),
+    "coral" to Color(0xFFFF7A59),
 )
 
 private const val RecentPreviewCount = 3
@@ -126,7 +147,7 @@ private fun latestStoryLabel(stories: List<StoryItem>): String? =
 
 /** Pick people by search for the "except" / "only" audiences. Selection is kept until the story is posted. */
 @Composable
-private fun StoryPeoplePicker(title: String, selected: List<PersonSearchItem>, onChange: (List<PersonSearchItem>) -> Unit) {
+internal fun StoryPeoplePicker(title: String, selected: List<PersonSearchItem>, onChange: (List<PersonSearchItem>) -> Unit) {
     var query by remember { mutableStateOf("") }
     var results by remember { mutableStateOf<List<PersonSearchItem>>(emptyList()) }
     LaunchedEffect(query) {
@@ -304,12 +325,7 @@ fun StatusSection(addRequest: Int = 0, textRequest: Int = 0, privacyRequest: Int
     }
 
     if (showPrivacy) {
-        AlertDialog(
-            onDismissRequest = { showPrivacy = false },
-            title = { Text(t(R.string.story_privacy)) },
-            text = { Text(t(R.string.story_privacy_body)) },
-            confirmButton = { TextButton(onClick = { showPrivacy = false }) { Text(t(R.string.close)) } }
-        )
+        StoryPrivacyDialog(onDismiss = { showPrivacy = false })
     }
 
     if (composing) {
@@ -432,221 +448,6 @@ private fun StatusRow(
 }
 
 @Composable
-private fun StoryComposer(startAsText: Boolean = false, onDismiss: () -> Unit, onPosted: () -> Unit) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var mode by remember { mutableStateOf(if (startAsText) "text" else "photo") }
-    var mediaUri by remember { mutableStateOf<Uri?>(null) }
-    var caption by remember { mutableStateOf("") }
-    var text by remember { mutableStateOf("") }
-    var background by remember { mutableStateOf("violet") }
-    var audience by remember { mutableStateOf("followers") }
-    var namedPeople by remember { mutableStateOf<List<PersonSearchItem>>(emptyList()) }
-    var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf("") }
-
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) mediaUri = uri
-    }
-    val canPost = !busy && if (mode == "photo") mediaUri != null else text.isNotBlank()
-
-    fun post() {
-        busy = true
-        error = ""
-        scope.launch {
-            try {
-                val plain = "text/plain".toMediaType()
-                val typeValue: String
-                var filePart: MultipartBody.Part? = null
-                if (mode == "photo") {
-                    val uri = mediaUri ?: return@launch
-                    val mime = context.contentResolver.getType(uri) ?: "image/jpeg"
-                    typeValue = if (mime.startsWith("video/")) "video" else "image"
-                    val bytes = withContext(Dispatchers.IO) { readUriBytes(context, uri) }
-                    if (bytes == null) {
-                        error = t(R.string.story_post_failed)
-                        return@launch
-                    }
-                    filePart = MultipartBody.Part.createFormData(
-                        name = "file",
-                        filename = "story",
-                        body = bytes.toRequestBody(mime.toMediaType())
-                    )
-                } else {
-                    typeValue = "text"
-                }
-                val body = if (mode == "photo") caption.trim() else text.trim()
-                val named = audience == "except" || audience == "only"
-                if (audience == "only" && namedPeople.isEmpty()) {
-                    error = t(R.string.story_choose_people)
-                    return@launch
-                }
-                val response = ApiClient.service.createStory(
-                    mediaType = typeValue.toRequestBody(plain),
-                    text = body.toRequestBody(plain),
-                    background = background.toRequestBody(plain),
-                    audience = audience.toRequestBody(plain),
-                    audienceUserIds = if (named) namedPeople.joinToString(",") { it.id.toString() }.toRequestBody(plain) else null,
-                    file = filePart
-                )
-                if (response.isSuccessful) {
-                    onPosted()
-                } else {
-                    error = t(R.string.story_post_failed)
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                error = t(R.string.story_post_failed)
-            } finally {
-                busy = false
-            }
-        }
-    }
-
-    Dialog(
-        onDismissRequest = { if (!busy) onDismiss() },
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        // The page is always white, so its controls use the light scheme even in dark mode.
-        MaterialTheme(colorScheme = lightColorScheme()) {
-        Surface(modifier = Modifier.fillMaxSize(), color = Color.White) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { if (!busy) onDismiss() }) { Text(t(R.string.close)) }
-                    Text(
-                        t(R.string.share_moment),
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = mode == "photo",
-                        onClick = { mode = "photo" },
-                        label = { Text(t(R.string.story_tab_media)) }
-                    )
-                    FilterChip(
-                        selected = mode == "text",
-                        onClick = { mode = "text" },
-                        label = { Text(t(R.string.story_tab_text)) }
-                    )
-                }
-
-                if (mode == "photo") {
-                    OutlinedButton(
-                        onClick = {
-                            picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(if (mediaUri == null) t(R.string.story_pick_media) else t(R.string.story_media_chosen))
-                    }
-                    OutlinedTextField(
-                        value = caption,
-                        onValueChange = { caption = it.take(500) },
-                        label = { Text(t(R.string.story_caption)) },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                } else {
-                    val bg = STORY_BACKGROUNDS[background] ?: StoryAccent
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(220.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(bg)
-                            .padding(16.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text.ifBlank { t(R.string.story_text_hint) },
-                            color = Color.White,
-                            fontSize = 24.sp,
-                            fontWeight = FontWeight.Bold,
-                            textAlign = TextAlign.Center
-                        )
-                    }
-                    OutlinedTextField(
-                        value = text,
-                        onValueChange = { text = it.take(500) },
-                        label = { Text(t(R.string.story_text_hint)) },
-                        modifier = Modifier.fillMaxWidth(),
-                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        STORY_BACKGROUNDS.forEach { (key, color) ->
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(CircleShape)
-                                    .background(if (background == key) Color(0xFF202033) else Color.Transparent)
-                                    .clickable { background = key }
-                                    .padding(3.dp)
-                                    .clip(CircleShape)
-                                    .background(color)
-                            )
-                        }
-                    }
-                }
-
-                Text(t(R.string.story_audience), fontWeight = FontWeight.SemiBold)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = audience == "followers",
-                        onClick = { audience = "followers" },
-                        label = { Text(t(R.string.story_audience_followers)) }
-                    )
-                    FilterChip(
-                        selected = audience == "close_friends",
-                        onClick = { audience = "close_friends" },
-                        label = { Text(t(R.string.story_audience_close)) }
-                    )
-                    FilterChip(
-                        selected = audience == "except",
-                        onClick = { audience = "except" },
-                        label = { Text(t(R.string.story_audience_except)) }
-                    )
-                    FilterChip(
-                        selected = audience == "only",
-                        onClick = { audience = "only" },
-                        label = { Text(t(R.string.story_audience_only)) }
-                    )
-                }
-                if (audience == "except" || audience == "only") {
-                    StoryPeoplePicker(
-                        title = t(if (audience == "except") R.string.story_hide_from else R.string.story_share_with),
-                        selected = namedPeople,
-                        onChange = { namedPeople = it }
-                    )
-                }
-
-                if (error.isNotBlank()) {
-                    Text(error, color = MaterialTheme.colorScheme.error)
-                }
-
-                Button(
-                    onClick = { post() },
-                    enabled = canPost,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(if (busy) t(R.string.story_posting) else t(R.string.story_post))
-                }
-            }
-        }
-        }
-    }
-}
-
-@Composable
 private fun StoryViewer(entries: List<StoryTrayEntry>, startUser: Int, onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
     // Every story in tray order, so one tap moves on to the next person's stories.
@@ -671,6 +472,11 @@ private fun StoryViewer(entries: List<StoryTrayEntry>, startUser: Int, onDismiss
     // Like Instagram: the story holds still while you are typing a reply.
     val paused = reply.isNotBlank() || replyFocused || confirmDelete
     val isVideo = story.mediaType == "video"
+    // Audio moves on when its clip has finished playing.
+    val isAudio = story.mediaType == "audio"
+    // "Status 2 of 3": position among this person's stories in the viewer.
+    val sameUser = items.filter { it.first.username == user.username }
+    val position = sameUser.indexOfFirst { it.second.id == story.id } + 1
 
     fun next() {
         if (index < items.lastIndex) index++ else onDismiss()
@@ -696,7 +502,7 @@ private fun StoryViewer(entries: List<StoryTrayEntry>, startUser: Int, onDismiss
 
     // Photos and text advance after their duration; videos wait for the user.
     LaunchedEffect(story.id, paused) {
-        if (paused || isVideo) return@LaunchedEffect
+        if (paused || isVideo || isAudio) return@LaunchedEffect
         progress.snapTo(0f)
         progress.animateTo(1f, tween(durationMillis = story.durationMs.coerceAtLeast(1000), easing = LinearEasing))
         next()
@@ -707,13 +513,13 @@ private fun StoryViewer(entries: List<StoryTrayEntry>, startUser: Int, onDismiss
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
-            StoryContent(story = story)
-
-            // Taps: left third goes back, the rest goes forward.
+            // Taps: left third goes back, the rest goes forward. They sit underneath the
+            // content so buttons on the story (such as audio play) still get their taps.
             Row(modifier = Modifier.fillMaxSize()) {
                 Box(modifier = Modifier.weight(1f).fillMaxHeight().clickable { previous() })
                 Box(modifier = Modifier.weight(2f).fillMaxHeight().clickable { next() })
             }
+            StoryContent(story = story, onAudioFinished = { next() })
 
             Column(modifier = Modifier.fillMaxSize().padding(12.dp)) {
                 Box(
@@ -737,14 +543,20 @@ private fun StoryViewer(entries: List<StoryTrayEntry>, startUser: Int, onDismiss
                         size = 34.dp
                     )
                     Spacer(Modifier.width(10.dp))
-                    Text(
-                        if (story.isOwn) t(R.string.story_you) else user.displayName.ifBlank { user.username },
-                        color = Color.White,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.weight(1f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            if (story.isOwn) t(R.string.story_you) else user.displayName.ifBlank { user.username },
+                            color = Color.White,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            t(R.string.story_counter, position, sameUser.size),
+                            color = Color.White.copy(alpha = 0.75f),
+                            fontSize = 12.sp
+                        )
+                    }
                     TextButton(onClick = onDismiss) { Text("✕", color = Color.White) }
                 }
             }
@@ -771,6 +583,50 @@ private fun StoryViewer(entries: List<StoryTrayEntry>, startUser: Int, onDismiss
                         }
                     }
                 } else {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        ReactionBar(current = story.myReaction) { emoji ->
+                            scope.launch {
+                                try {
+                                    val response = if (story.myReaction == emoji) {
+                                        ApiClient.service.removeStoryReaction(story.id)
+                                    } else {
+                                        ApiClient.service.reactToStory(story.id, StoryReactionRequest(emoji))
+                                    }
+                                    if (response.isSuccessful) {
+                                        val next = response.body()?.myReaction
+                                        items = items.map { (u, s) -> u to if (s.id == story.id) s.copy(myReaction = next) else s }
+                                    } else {
+                                        notice = t(R.string.story_reaction_failed)
+                                    }
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Exception) {
+                                    notice = t(R.string.story_reaction_failed)
+                                }
+                            }
+                        }
+                        Spacer(Modifier.weight(1f))
+                        if (story.allowReshare) {
+                            TextButton(onClick = {
+                                scope.launch {
+                                    try {
+                                        val response = ApiClient.service.reshareStory(story.id)
+                                        notice = when {
+                                            response.isSuccessful -> t(R.string.story_reshared)
+                                            response.code() == 403 -> t(R.string.story_reshare_blocked)
+                                            else -> t(R.string.story_reshare_failed)
+                                        }
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (_: Exception) {
+                                        notice = t(R.string.story_reshare_failed)
+                                    }
+                                }
+                            }) {
+                                Text(t(R.string.story_reshare), color = Color.White, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
                             value = reply,
@@ -849,7 +705,7 @@ private fun StoryViewer(entries: List<StoryTrayEntry>, startUser: Int, onDismiss
 
 /** The picture, text or video frame of one story. */
 @Composable
-private fun StoryContent(story: StoryItem) {
+private fun StoryContent(story: StoryItem, onAudioFinished: () -> Unit = {}) {
     val context = LocalContext.current
     if (story.mediaType == "text") {
         Box(
@@ -863,8 +719,25 @@ private fun StoryContent(story: StoryItem) {
                 story.text,
                 color = Color.White,
                 fontSize = 28.sp,
-                fontWeight = FontWeight.Bold,
+                fontFamily = statusFontFamily(story.font),
+                fontWeight = statusFontWeight(story.font),
                 textAlign = TextAlign.Center
+            )
+        }
+        return
+    }
+
+    if (story.mediaType == "audio") {
+        Box(
+            modifier = Modifier.fillMaxSize().background(StoryAccent).padding(32.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            AudioClip(
+                source = absoluteMediaUrl(story.mediaUrl)?.let { Uri.parse(it) },
+                title = story.title,
+                durationMs = story.durationMs,
+                onDark = true,
+                onFinished = onAudioFinished
             )
         }
         return

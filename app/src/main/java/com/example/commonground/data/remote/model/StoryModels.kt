@@ -12,10 +12,15 @@ data class StoryItem(
     val background: String = "violet",
     @SerializedName("duration_ms") val durationMs: Int = 5000,
     val audience: String = "followers",
+    val font: String = "sans",
+    @SerializedName("allow_reshare") val allowReshare: Boolean = true,
     val processing: String = "",
     val seen: Boolean = false,
     @SerializedName("view_count") val viewCount: Int? = null,
     @SerializedName("is_own") val isOwn: Boolean = false,
+    /** Track name for a music status, "Voice status" for a recording. */
+    val title: String = "",
+    @SerializedName("my_reaction") val myReaction: String? = null,
     @SerializedName("created_at") val createdAt: String? = null,
 )
 
@@ -43,3 +48,19 @@ data class StoryTrayEntry(
 )
 
 data class StoryReplyRequest(val body: String)
+
+data class StoryReactionRequest(val emoji: String)
+
+data class StoryReactionResponse(@SerializedName("my_reaction") val myReaction: String? = null)
+
+data class AiPictureRequest(val prompt: String)
+
+/** Counts for the Status privacy screen (GET /stories/privacy/). */
+data class StoryPrivacySummary(
+    @SerializedName("my_contacts") val myContacts: Int = 0,
+    val except: Int = 0,
+    @SerializedName("close_friends") val closeFriends: Int = 0,
+    @SerializedName("allow_reshare") val allowReshare: Boolean = true,
+)
+
+data class StoryPreferences(@SerializedName("allow_reshare") val allowReshare: Boolean = true)
