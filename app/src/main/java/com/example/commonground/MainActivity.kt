@@ -81,6 +81,7 @@ class MainActivity : ComponentActivity() {
         // Old decrypted copies of voice notes and files don't stay on the phone.
         val appContext = applicationContext
         Thread { LocalData.trimDecryptedCache(appContext) }.start()
+        com.example.commonground.core.ImageCache.init(appContext)
         handleOpenIntent(intent)
 
         setContent {
@@ -123,6 +124,12 @@ class MainActivity : ComponentActivity() {
                 GroupCallAlerts.requestJoin(id)
             }
             intent?.removeExtra(PendingOpen.EXTRA_CONVERSATION_ID)
+        }
+        // A tapped invite link (commonground://join/CODE) joins that group once signed in.
+        val invite = intent?.data?.let { inviteCodeFrom(it.toString()) }
+        if (invite != null) {
+            PendingInvite.code.value = invite
+            intent?.data = null
         }
     }
 }
@@ -346,6 +353,19 @@ fun LoginScreen() {
         if (!isAuthenticated) return@LaunchedEffect
         GroupCallAlerts.takePendingJoin()
         GroupCallManager.requestJoin(id)
+    }
+    // A tapped invite link: join the group, then open it.
+    val pendingInvite by PendingInvite.code.collectAsState()
+    LaunchedEffect(pendingInvite, isAuthenticated) {
+        val code = pendingInvite ?: return@LaunchedEffect
+        if (!isAuthenticated) return@LaunchedEffect
+        PendingInvite.code.value = null
+        val joinedId = joinWithInvite(code)
+        if (joinedId != null) {
+            val conversation = runCatching { ApiClient.service.getConversation(joinedId).body() }.getOrNull()
+            selectedConversationName = conversation?.displayTitle.orEmpty()
+            selectedConversationId = joinedId
+        }
     }
     if (isAuthenticated && needsKeyRestore) {
         E2eeRestoreDialog(onFinished = { needsKeyRestore = false })

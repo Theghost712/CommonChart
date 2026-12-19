@@ -85,6 +85,7 @@ import com.example.commonground.e2ee.EncryptedVoiceBubble
 import com.example.commonground.e2ee.SealedPayload
 import com.example.commonground.e2ee.ReplyRef
 import com.example.commonground.data.local.ChatOutbox
+import com.example.commonground.data.remote.model.RemoveMemberRequest
 import com.example.commonground.core.AppVisibility
 import com.example.commonground.e2ee.preparePhotoForChat
 import com.example.commonground.e2ee.uploadEncryptedMedia
@@ -271,9 +272,6 @@ fun ChatScreen(
     // Text messages still on their way to the server (shown with a clock, or "not sent").
     val outbox by ChatOutbox.items.collectAsState()
     val pendingHere = outbox.filter { it.conversationId == conversationId }
-    LaunchedEffect(conversationId) {
-        ChatOutbox.sent.collect { sent -> if (sent.conversation == conversationId) addMessage(sent) }
-    }
     val appVisible by AppVisibility.visible.collectAsState()
     LaunchedEffect(appVisible, pendingRead) {
         if (appVisible && pendingRead) {
@@ -311,6 +309,11 @@ fun ChatScreen(
             // Stored as the server sent it: encrypted text is never written to disk opened.
             MessageLocalStore.appendMessage(context, conversationId, newMessage)
         }
+    }
+
+    // A message that finished sending from the outbox is shown straight away.
+    LaunchedEffect(conversationId) {
+        ChatOutbox.sent.collect { sent -> if (sent.conversation == conversationId) addMessage(sent) }
     }
 
     /** Runs one send: shows the busy state, adds the message the server returns, reports failures. */
@@ -1399,7 +1402,33 @@ fun ChatScreen(
                 groupPanel = null
                 showStyleSheet = true
             },
-            onDismiss = { groupPanel = null }
+            onDismiss = { groupPanel = null },
+            onRemove = { member ->
+                val userId = member.user?.id
+                if (userId != null) {
+                    scope.launch {
+                        try {
+                            val response = ApiClient.account.removeGroupMember(conversationId, RemoveMemberRequest(userId))
+                            if (response.isSuccessful) {
+                                val updated = ApiClient.service.getConversation(conversationId).body()
+                                if (updated != null) conversationInfo = updated
+                                // The removed person must not read what comes next: start a new chat key.
+                                E2ee.startNewChatKey(conversationId)
+                                E2ee.rememberMembers(
+                                    conversationId,
+                                    (updated?.members ?: emptyList()).mapNotNull { it.user?.id }.toSet()
+                                )
+                            } else {
+                                errorMessage = serverReason(response.errorBody(), t(R.string.remove_member_failed))
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            errorMessage = t(R.string.remove_member_failed)
+                        }
+                    }
+                }
+            }
         )
         GroupPanel.ADD_MEMBERS -> AddMembersDialog(
             conversationId = conversationId,

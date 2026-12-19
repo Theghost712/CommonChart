@@ -106,6 +106,16 @@ fun HomeScreen(
     val homeContext = LocalContext.current
     var messagesTool by remember { mutableStateOf<MessagesTool?>(null) }
     var showNewCall by remember { mutableStateOf(false) }
+    var showJoinGroup by remember { mutableStateOf(false) }
+    if (showJoinGroup) {
+        JoinGroupDialog(
+            onJoined = { id ->
+                showJoinGroup = false
+                onOpenConversation(id, "")
+            },
+            onDismiss = { showJoinGroup = false }
+        )
+    }
 
     suspend fun loadConversations(query: String = "") {
         isLoading = true
@@ -361,6 +371,7 @@ fun HomeScreen(
                         MessagesOverflowMenu(onSelect = { action ->
                                     when (action) {
                                         MessagesMenuAction.NEW_GROUP -> messagesTool = MessagesTool.NEW_GROUP
+                                        MessagesMenuAction.JOIN_GROUP -> showJoinGroup = true
                                         MessagesMenuAction.BROADCAST -> messagesTool = MessagesTool.BROADCAST
                                         MessagesMenuAction.LINKED_DEVICES -> messagesTool = MessagesTool.LINKED_DEVICES
                                         MessagesMenuAction.STARRED -> messagesTool = MessagesTool.STARRED

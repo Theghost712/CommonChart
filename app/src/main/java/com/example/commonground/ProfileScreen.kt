@@ -261,7 +261,8 @@ fun ProfileScreen(onLogout: () -> Unit, onOpenTool: (MessagesTool) -> Unit = {})
                 twoFactor = twoFactor,
                 onBack = { page = SettingsPage.ROOT },
                 onSignOut = askSignOut,
-                onAccountDeleted = onLogout
+                onAccountDeleted = onLogout,
+                onTwoFactorChanged = { twoFactor = it }
             )
         }
     }
@@ -710,6 +711,7 @@ private fun SettingsPrivacyPage(
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
+    var showBlocked by remember { mutableStateOf(false) }
 
     // Each switch saves straight away, like WhatsApp. The full profile is sent so the
     // other fields keep their current values.
@@ -753,9 +755,19 @@ private fun SettingsPrivacyPage(
                 ) { on -> change(p.toProfileUpdate().copy(discoverableByContacts = on)) }
             }
         }
+        SettingsGroup {
+            TextButton(
+                onClick = { showBlocked = true },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)
+            ) { Text(t(R.string.blocked_contacts), color = appInk) }
+        }
         if (error.isNotBlank()) {
             Text(error, color = MaterialTheme.colorScheme.error)
         }
+    }
+
+    if (showBlocked) {
+        BlockedPeopleDialog(onDismiss = { showBlocked = false })
     }
 }
 
@@ -862,7 +874,8 @@ private fun SettingsAccountPage(
     twoFactor: TwoFactorStatus?,
     onBack: () -> Unit,
     onSignOut: () -> Unit,
-    onAccountDeleted: () -> Unit
+    onAccountDeleted: () -> Unit,
+    onTwoFactorChanged: (TwoFactorStatus) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     var currentPassword by remember { mutableStateOf("") }
@@ -932,11 +945,7 @@ private fun SettingsAccountPage(
                         else -> t(R.string.off)
                     }
                 )
-                Text(
-                    t(R.string.two_step_not_yet),
-                    color = MutedColor,
-                    fontSize = 12.sp
-                )
+                TwoStepSection(status = twoFactor, onChanged = onTwoFactorChanged)
             }
         }
 
@@ -983,6 +992,8 @@ private fun SettingsAccountPage(
                 }
             }
         }
+
+        SignOutOthersButton()
 
         OutlinedButton(onClick = onSignOut, modifier = Modifier.fillMaxWidth()) {
             Text(t(R.string.sign_out), color = DangerColor)

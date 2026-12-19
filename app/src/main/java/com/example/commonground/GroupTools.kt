@@ -29,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import com.example.commonground.data.auth.SessionManager
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
@@ -97,8 +98,24 @@ fun GroupInfoSheet(
     mutedUntil: String?,
     onOpen: (GroupPanel) -> Unit,
     onTheme: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onRemove: ((ConversationMember) -> Unit)? = null
 ) {
+    var confirmRemove by remember { mutableStateOf<ConversationMember?>(null) }
+    confirmRemove?.let { member ->
+        AlertDialog(
+            onDismissRequest = { confirmRemove = null },
+            title = { Text(t(R.string.remove_member_title, memberName(member))) },
+            text = { Text(t(R.string.remove_member_body)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmRemove = null
+                    onRemove?.invoke(member)
+                }) { Text(t(R.string.remove_member)) }
+            },
+            dismissButton = { TextButton(onClick = { confirmRemove = null }) { Text(t(R.string.cancel)) } }
+        )
+    }
     ModalBottomSheet(onDismissRequest = onDismiss) {
         LazyColumn(modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
             item {
@@ -127,10 +144,21 @@ fun GroupInfoSheet(
             }
             items(members) { member ->
                 val role = member.role?.takeIf { it != "member" }?.let { " (${it})" } ?: ""
-                Text(
-                    memberName(member) + role,
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        memberName(member) + role,
+                        modifier = Modifier.weight(1f).padding(vertical = 8.dp)
+                    )
+                    // Owners and admins can remove members (never the owner, never themselves).
+                    val removable = canManage && onRemove != null && member.role != "owner" &&
+                        member.user?.id != null && member.user.id != SessionManager.currentUserId
+                    if (removable) {
+                        TextButton(onClick = { confirmRemove = member }) { Text(t(R.string.remove_member)) }
+                    }
+                }
             }
         }
     }

@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
+import com.example.commonground.core.ImageCache
 import com.example.commonground.core.network.ApiClient
 import com.example.commonground.data.remote.model.MessageItem
 import kotlinx.coroutines.CancellationException
@@ -128,15 +129,19 @@ class VoiceRecorder(private val context: Context) {
     }
 }
 
-/** Downloads and decodes a photo. Null on any failure. */
+/**
+ * Gets a photo: from the image cache when it was downloaded before, otherwise from the server
+ * (then cached). Large photos are scaled down while decoding. Null on any failure.
+ */
 internal fun downloadImage(url: String): ImageBitmap? = try {
-    ApiClient.httpClient.newCall(Request.Builder().url(url).build()).execute().use { response ->
-        if (!response.isSuccessful) {
-            null
-        } else {
-            response.body?.byteStream()?.use { BitmapFactory.decodeStream(it)?.asImageBitmap() }
+    ImageCache.get(url)?.asImageBitmap()
+        ?: ApiClient.httpClient.newCall(Request.Builder().url(url).build()).execute().use { response ->
+            if (!response.isSuccessful) {
+                null
+            } else {
+                response.body?.bytes()?.let { ImageCache.put(url, it) }?.asImageBitmap()
+            }
         }
-    }
 } catch (e: CancellationException) {
     throw e
 } catch (e: Exception) {

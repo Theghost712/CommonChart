@@ -370,6 +370,11 @@ object E2ee {
 
     // ------------------------------------------------------------------ members leaving
 
+    /** Records who is in the chat now, so a later departure can be noticed. */
+    fun rememberMembers(conversationId: Int, memberIds: Set<Int>) {
+        prefs().edit().putStringSet("members_$conversationId", memberIds.map { it.toString() }.toSet()).apply()
+    }
+
     /**
      * Starts a new chat key when someone left the chat, so they can't read what comes next even if
      * they kept the old key. Only the remaining member with the lowest user id does it, so two
@@ -379,7 +384,7 @@ object E2ee {
         if (memberIds.isEmpty()) return
         val key = "members_$conversationId"
         val previous = prefs().getStringSet(key, null)?.mapNotNull { it.toIntOrNull() }?.toSet()
-        prefs().edit().putStringSet(key, memberIds.map { it.toString() }.toSet()).apply()
+        rememberMembers(conversationId, memberIds)
         if (previous == null || (previous - memberIds).isEmpty()) return
         val me = SessionManager.currentUserId
         if (me == 0 || me != memberIds.minOrNull()) return
