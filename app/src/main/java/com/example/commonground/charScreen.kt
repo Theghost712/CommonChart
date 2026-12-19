@@ -284,6 +284,8 @@ fun ChatScreen(
     val voiceRecorder = remember { VoiceRecorder(context) }
 
     var typingUser by remember { mutableStateOf<String?>(null) }
+    // Fraction (0..1) of a photo, file or voice note going up; null when nothing is uploading.
+    var uploadProgress by remember { mutableStateOf<Float?>(null) }
     // Messages arrived while the app was in the background: marked read once it is on screen again.
     var pendingRead by remember { mutableStateOf(false) }
     // Text messages still on their way to the server (shown with a clock, or "not sent").
@@ -370,7 +372,12 @@ fun ChatScreen(
             runSend(t(R.string.failed_send)) {
                 val (blob, key) = E2ee.encryptBlob(bytes)
                 val sealed = E2ee.sealPayload(conversationId, epoch, payload.copy(key = key))
-                uploadEncryptedMedia(conversationId, kind, sealed, epoch, blob)
+                uploadProgress = 0f
+                try {
+                    uploadEncryptedMedia(conversationId, kind, sealed, epoch, blob) { uploadProgress = it }
+                } finally {
+                    uploadProgress = null
+                }
             }
         }
     }
@@ -1205,6 +1212,13 @@ fun ChatScreen(
                             }
                         ) { Text(t(R.string.start_new_key)) }
                     }
+                }
+
+                uploadProgress?.let { progress ->
+                    androidx.compose.material3.LinearProgressIndicator(
+                        progress = { progress },
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
+                    )
                 }
 
                 // @mentions: while typing "@name" in a group, offer the members to tag.
