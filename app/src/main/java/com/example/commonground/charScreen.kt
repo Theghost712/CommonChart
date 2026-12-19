@@ -214,14 +214,27 @@ fun ChatScreen(
     infoMessage?.let { message ->
         MessageInfoDialog(message = message, onDismiss = { infoMessage = null })
     }
+    val forwardScope = rememberCoroutineScope()
     forwarding?.let { message ->
         ForwardDialog(
             currentId = conversationId,
             onDismiss = { forwarding = null },
             onPick = { target ->
-                ForwardDraft.set(target.id, ForwardDraft.textOf(message))
                 forwarding = null
-                onOpenConversation(target.id, target.displayTitle.ifBlank { target.title.orEmpty() })
+                if (MediaForward.canForward(message)) {
+                    // Media is sent to the chosen chat straight away; the user stays here.
+                    forwardScope.launch {
+                        val sent = MediaForward.forward(message, target.id)
+                        android.widget.Toast.makeText(
+                            chatContext,
+                            t(if (sent) R.string.forward_media_done else R.string.forward_media_failed),
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                } else {
+                    ForwardDraft.set(target.id, ForwardDraft.textOf(message))
+                    onOpenConversation(target.id, target.displayTitle.ifBlank { target.title.orEmpty() })
+                }
             }
         )
     }

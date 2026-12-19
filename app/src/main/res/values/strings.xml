@@ -717,4 +717,6 @@
     <string name="notif_hidden_body">New message</string>
     <string name="settings_alerts">Alerts</string>
     <string name="device_id_label">ID %1$s…</string>
+    <string name="forward_media_done">Forwarded</string>
+    <string name="forward_media_failed">Could not forward. Try again.</string>
 </resources>

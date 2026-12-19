@@ -717,4 +717,6 @@
     <string name="notif_hidden_body">Ujumbe mpya</string>
     <string name="settings_alerts">Arifa</string>
     <string name="device_id_label">Kitambulisho %1$s…</string>
+    <string name="forward_media_done">Imetumwa</string>
+    <string name="forward_media_failed">Imeshindikana kutuma. Jaribu tena.</string>
 </resources>
