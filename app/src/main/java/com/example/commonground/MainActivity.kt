@@ -22,7 +22,15 @@ import com.example.commonground.e2ee.E2eeRestoreDialog
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Forum
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -429,9 +437,19 @@ fun LoginScreen() {
         )
     }
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                // A soft purple wash at the top settling into the page colour — a calm hero.
+                Brush.verticalGradient(
+                    listOf(
+                        MaterialTheme.colorScheme.secondaryContainer,
+                        MaterialTheme.colorScheme.background,
+                        MaterialTheme.colorScheme.background
+                    )
+                )
+            )
     ) {
 
         Column(
@@ -443,14 +461,34 @@ fun LoginScreen() {
             verticalArrangement = Arrangement.Center
         ) {
 
+            // Brand mark: a rounded purple badge with a chat glyph.
+            Box(
+                modifier = Modifier
+                    .size(76.dp)
+                    .background(
+                        MaterialTheme.colorScheme.primary,
+                        RoundedCornerShape(22.dp)
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Forum,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.size(38.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(18.dp))
+
             Text(
                 text = "CommonGround",
-                fontSize = 32.sp,
+                fontSize = 30.sp,
                 fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary
+                color = MaterialTheme.colorScheme.onBackground
             )
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(6.dp))
 
             Text(
                 text = t(R.string.connection_tagline),
@@ -458,7 +496,7 @@ fun LoginScreen() {
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            Spacer(modifier = Modifier.height(38.dp))
+            Spacer(modifier = Modifier.height(34.dp))
 
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -602,6 +640,9 @@ fun LoginScreen() {
                                 },
                                 modifier = Modifier.fillMaxWidth(),
                                 label = { Text(t(R.string.username_or_email)) },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.Person, contentDescription = null)
+                                },
                                 singleLine = true,
                                 enabled = !isLoading,
                                 keyboardOptions = KeyboardOptions(
@@ -621,6 +662,9 @@ fun LoginScreen() {
                                 },
                                 modifier = Modifier.fillMaxWidth(),
                                 label = { Text(t(R.string.password)) },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.Lock, contentDescription = null)
+                                },
                                 singleLine = true,
                                 enabled = !isLoading,
                                 visualTransformation = if (showPassword) {
@@ -629,13 +673,10 @@ fun LoginScreen() {
                                     PasswordVisualTransformation()
                                 },
                                 trailingIcon = {
-                                    TextButton(
-                                        onClick = {
-                                            showPassword = !showPassword
-                                        }
-                                    ) {
-                                        Text(
-                                            if (showPassword) t(R.string.hide) else t(R.string.show)
+                                    IconButton(onClick = { showPassword = !showPassword }) {
+                                        Icon(
+                                            imageVector = if (showPassword) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                            contentDescription = if (showPassword) t(R.string.hide) else t(R.string.show)
                                         )
                                     }
                                 },
@@ -768,11 +809,25 @@ fun LoginScreen() {
 
             Spacer(modifier = Modifier.height(28.dp))
 
-            Text(
-                text = t(R.string.tagline_footer),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            // A quiet trust cue: the app really is end-to-end encrypted.
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Lock,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(15.dp)
+                )
+                Text(
+                    text = t(R.string.encrypted_footer),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Spacer(modifier = Modifier.height(20.dp))
         }
     }
 }
