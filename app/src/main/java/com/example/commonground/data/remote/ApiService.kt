@@ -15,7 +15,13 @@ import com.example.commonground.data.remote.model.Conversation
 import com.example.commonground.data.remote.model.CommunityPage
 import com.example.commonground.data.remote.model.NotificationPage
 import com.example.commonground.data.remote.model.AvatarResponse
+import com.example.commonground.data.remote.model.PersonSearchItem
+import com.example.commonground.data.remote.model.AiPictureRequest
 import com.example.commonground.data.remote.model.StoryItem
+import com.example.commonground.data.remote.model.StoryReactionRequest
+import com.example.commonground.data.remote.model.StoryReactionResponse
+import com.example.commonground.data.remote.model.StoryPreferences
+import com.example.commonground.data.remote.model.StoryPrivacySummary
 import com.example.commonground.data.remote.model.StoryReplyRequest
 import com.example.commonground.data.remote.model.StoryTrayEntry
 import com.example.commonground.data.remote.model.PeoplePage
@@ -80,8 +86,10 @@ import retrofit2.http.POST
 import retrofit2.http.Multipart
 import retrofit2.http.Part
 import retrofit2.http.DELETE
+import retrofit2.http.Streaming
 import okhttp3.MultipartBody
 import okhttp3.RequestBody
+import okhttp3.ResponseBody
 
 interface ApiService {
 
@@ -373,8 +381,59 @@ interface ApiService {
         @Part("background") background: RequestBody,
         @Part("audience") audience: RequestBody,
         @Part("audience_user_ids") audienceUserIds: RequestBody? = null,
+        @Part("font") font: RequestBody? = null,
+        @Part("duration_ms") durationMs: RequestBody? = null,
+        @Part("allow_reshare") allowReshare: RequestBody? = null,
+        @Part("title") title: RequestBody? = null,
         @Part file: MultipartBody.Part?
     ): Response<StoryItem>
+
+    /** Sets your emoji reaction to a status. */
+    @PUT("api/v1/stories/{id}/react/")
+    suspend fun reactToStory(@Path("id") id: Int, @Body body: StoryReactionRequest): Response<StoryReactionResponse>
+
+    /** Removes your reaction. */
+    @DELETE("api/v1/stories/{id}/react/")
+    suspend fun removeStoryReaction(@Path("id") id: Int): Response<StoryReactionResponse>
+
+    /** Shares someone's status to your own contacts. */
+    @POST("api/v1/stories/{id}/reshare/")
+    suspend fun reshareStory(@Path("id") id: Int): Response<StoryItem>
+
+    /** Makes a picture from a prompt; the body is PNG bytes. */
+    @Streaming
+    @POST("api/v1/stories/ai-image/")
+    suspend fun makeAiPicture(@Body body: AiPictureRequest): Response<ResponseBody>
+
+    /** Status privacy: how many people each audience reaches. */
+    @GET("api/v1/stories/privacy/")
+    suspend fun getStoryPrivacy(): Response<StoryPrivacySummary>
+
+    @GET("api/v1/stories/preferences/")
+    suspend fun getStoryPreferences(): Response<StoryPreferences>
+
+    @PUT("api/v1/stories/preferences/")
+    suspend fun setStoryPreferences(@Body body: StoryPreferences): Response<StoryPreferences>
+
+    /** The "My contacts except…" list: people who never see your stories. */
+    @GET("api/v1/stories/hidden-from/")
+    suspend fun getHiddenFrom(): Response<List<PersonSearchItem>>
+
+    @PUT("api/v1/stories/hidden-from/{username}/")
+    suspend fun addHiddenFrom(@Path("username") username: String): Response<okhttp3.ResponseBody>
+
+    @DELETE("api/v1/stories/hidden-from/{username}/")
+    suspend fun removeHiddenFrom(@Path("username") username: String): Response<okhttp3.ResponseBody>
+
+    /** The "Close friends" list. */
+    @GET("api/v1/stories/close-friends/")
+    suspend fun getCloseFriends(): Response<List<PersonSearchItem>>
+
+    @PUT("api/v1/stories/close-friends/{username}/")
+    suspend fun addCloseFriend(@Path("username") username: String): Response<okhttp3.ResponseBody>
+
+    @DELETE("api/v1/stories/close-friends/{username}/")
+    suspend fun removeCloseFriend(@Path("username") username: String): Response<okhttp3.ResponseBody>
 
     @POST("api/v1/stories/{id}/view/")
     suspend fun markStoryViewed(@Path("id") id: Int): Response<okhttp3.ResponseBody>
