@@ -1723,6 +1723,8 @@ private fun MessageBubble(
     onToggleStar: () -> Unit = {}
 ) {
     var showMenu by remember { mutableStateOf(false) }
+    // A photo opened full screen (tap the bubble; long-press still opens the message menu).
+    var viewingPhoto by remember { mutableStateOf(false) }
     val sealed = message.decrypted
     Box {
         Row(
@@ -1760,7 +1762,10 @@ private fun MessageBubble(
                             modifier = Modifier.weight(1f, fill = false)
                         )
                         sealed != null && sealed.type == "photo" -> Column {
-                            EncryptedPhotoBubble(absoluteMediaUrl(message.mediaUrl), sealed.key)
+                            Box(modifier = Modifier.clickable { if (selectionMode) onToggleSelect() else viewingPhoto = true }) {
+                                EncryptedPhotoBubble(absoluteMediaUrl(message.mediaUrl), sealed.key)
+                            }
+                            if (viewingPhoto) FullPhotoDialog(absoluteMediaUrl(message.mediaUrl), sealed.key) { viewingPhoto = false }
                             if (sealed.text.isNotBlank()) Text(text = sealed.text)
                         }
                         sealed != null && sealed.type == "voice" -> EncryptedVoiceBubble(
@@ -1777,7 +1782,11 @@ private fun MessageBubble(
                         sealed != null && sealed.type == "location" -> LocationBubble(sealed.latitude, sealed.longitude)
                         sealed != null && sealed.type == "event" && sealed.event != null -> EventBubble(sealed.event)
                         message.kind == "photo" -> Column {
-                            PhotoBubble(absoluteMediaUrl(message.mediaUrl))
+                            // The server's smaller preview when it has one; the full picture opens on tap.
+                            Box(modifier = Modifier.clickable { if (selectionMode) onToggleSelect() else viewingPhoto = true }) {
+                                PhotoBubble(absoluteMediaUrl(message.thumbUrl ?: message.mediaUrl))
+                            }
+                            if (viewingPhoto) FullPhotoDialog(absoluteMediaUrl(message.mediaUrl), null) { viewingPhoto = false }
                             if (message.body.isNotBlank()) {
                                 Text(text = message.body)
                             }
