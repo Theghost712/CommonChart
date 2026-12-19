@@ -94,6 +94,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.example.commonground.data.local.TextSizeStore
+import com.example.commonground.data.local.NotificationPreviewStore
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Campaign
@@ -709,9 +710,12 @@ private fun SettingsPrivacyPage(
     onChanged: (UserProfile) -> Unit
 ) {
     val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var showBlocked by remember { mutableStateOf(false) }
+    // Device-only: whether notifications reveal the sender and message.
+    var showNotifPreview by remember { mutableStateOf(NotificationPreviewStore.showPreview(ctx)) }
 
     // Each switch saves straight away, like WhatsApp. The full profile is sent so the
     // other fields keep their current values.
@@ -753,6 +757,19 @@ private fun SettingsPrivacyPage(
                     checked = p.discoverableByContacts,
                     enabled = !busy
                 ) { on -> change(p.toProfileUpdate().copy(discoverableByContacts = on)) }
+            }
+        }
+        SettingsGroup {
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                SettingsToggle(
+                    title = t(R.string.notif_preview_title),
+                    subtitle = t(R.string.notif_preview_desc),
+                    checked = showNotifPreview,
+                    enabled = true
+                ) { on ->
+                    showNotifPreview = on
+                    NotificationPreviewStore.setShowPreview(ctx, on)
+                }
             }
         }
         SettingsGroup {

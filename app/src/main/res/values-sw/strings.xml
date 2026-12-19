@@ -712,4 +712,7 @@
     <string name="notif_mark_read">Weka kama imesomwa</string>
     <string name="notif_you">Wewe</string>
     <string name="encrypted_footer">Imesimbwa mwanzo hadi mwisho</string>
+    <string name="notif_preview_title">Onyesha dondoo la ujumbe</string>
+    <string name="notif_preview_desc">Onyesha mtumaji na ujumbe kwenye arifa. Ukizima, arifa inaonyesha \"Ujumbe mpya\" pekee.</string>
+    <string name="notif_hidden_body">Ujumbe mpya</string>
 </resources>

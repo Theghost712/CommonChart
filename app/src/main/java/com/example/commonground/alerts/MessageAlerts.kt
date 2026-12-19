@@ -14,6 +14,7 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
+import com.example.commonground.data.local.NotificationPreviewStore
 import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
 import com.example.commonground.MainActivity
@@ -193,7 +194,9 @@ object MessageAlerts {
         // A muted chat still counts its unread messages, but doesn't pop up.
         if (com.example.commonground.data.local.MuteStore.isMuted(context, conversationId)) return
         val title = notification.get("title")?.asString ?: return
-        val body = notification.get("body")?.takeIf { !it.isJsonNull }?.asString.orEmpty()
+        val rawBody = notification.get("body")?.takeIf { !it.isJsonNull }?.asString.orEmpty()
+        // When the preview is off, never hold the message text, not even in memory.
+        val body = if (NotificationPreviewStore.showPreview(context)) rawBody else ""
         addLine(conversationId, Line(sender = title, text = body, fromMe = false))
         show(context, conversationId, title)
     }
@@ -246,6 +249,24 @@ object MessageAlerts {
             open,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+
+        // Preview off: no sender, no text — just that something arrived. Tap to open.
+        if (!NotificationPreviewStore.showPreview(context)) {
+            val hidden = NotificationCompat.Builder(context, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_stat_notify)
+                .setContentTitle(context.getString(R.string.app_name))
+                .setContentText(context.getString(R.string.notif_hidden_body))
+                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                .setAutoCancel(true)
+                .setContentIntent(pending)
+                .build()
+            try {
+                NotificationManagerCompat.from(context).notify(notificationId(conversationId), hidden)
+            } catch (e: SecurityException) {
+                Log.w(TAG, "Notifications are not allowed on this phone", e)
+            }
+            return
+        }
 
         val you = Person.Builder().setName(context.getString(R.string.notif_you)).build()
         val style = NotificationCompat.MessagingStyle(you).setConversationTitle(title)
