@@ -203,6 +203,9 @@ fun InviteLinkDialog(conversationId: Int, canManage: Boolean, onDismiss: () -> U
                     !loaded -> Text("…")
                     url == null -> Text(if (canManage) t(R.string.new_invite_link) else t(R.string.group_action_failed))
                     else -> {
+                        // Scan with another phone's camera to open the same invite.
+                        QrCodeImage(text = url!!, side = 200.dp, modifier = Modifier.align(Alignment.CenterHorizontally))
+                        Spacer(Modifier.height(8.dp))
                         Text(url!!, style = MaterialTheme.typography.bodyMedium)
                         Spacer(Modifier.height(8.dp))
                         Text(
