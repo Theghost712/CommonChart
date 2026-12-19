@@ -719,4 +719,9 @@
     <string name="device_id_label">ID %1$s…</string>
     <string name="forward_media_done">Forwarded</string>
     <string name="forward_media_failed">Could not forward. Try again.</string>
+    <string name="video_trim_title">Choose the part to send</string>
+    <string name="video_trim_range">Clip: %1$s to %2$s</string>
+    <string name="video_trim_start">Start</string>
+    <string name="video_trim_end">End</string>
+    <string name="video_failed">Could not prepare this video. Try a shorter part.</string>
 </resources>

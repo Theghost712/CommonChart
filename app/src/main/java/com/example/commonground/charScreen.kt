@@ -414,6 +414,35 @@ fun ChatScreen(
         }
     }
 
+    // A video chosen to send: the trim dialog asks which part, then it is re-encoded and sent.
+    var pendingVideo by remember { mutableStateOf<Pair<Uri, Long>?>(null) }
+    val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                val length = withContext(Dispatchers.IO) { chatVideoLengthMs(context, uri) }
+                if (length <= 0L) errorMessage = t(R.string.video_failed) else pendingVideo = uri to length
+            }
+        }
+    }
+    pendingVideo?.let { (uri, length) ->
+        VideoTrimDialog(
+            durationMs = length,
+            onDismiss = { pendingVideo = null },
+            onSend = { startMs, endMs ->
+                pendingVideo = null
+                scope.launch {
+                    val bytes = clipVideoForChat(context, uri, startMs, endMs, MAX_CHAT_FILE_BYTES.toLong()) { uploadProgress = it }
+                    uploadProgress = null
+                    if (bytes == null) {
+                        errorMessage = t(R.string.video_failed)
+                    } else {
+                        sendMedia("video", bytes, SealedPayload(type = "video", mime = "video/mp4", durationMs = (endMs - startMs).toInt()))
+                    }
+                }
+            }
+        )
+    }
+
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) {
             scope.launch {
@@ -1259,6 +1288,13 @@ fun ChatScreen(
                                 onClick = {
                                     showAttachMenu = false
                                     photoPicker.launch("image/*")
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(t(R.string.video)) },
+                                onClick = {
+                                    showAttachMenu = false
+                                    videoPicker.launch("video/*")
                                 }
                             )
                             DropdownMenuItem(

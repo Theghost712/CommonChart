@@ -719,4 +719,9 @@
     <string name="device_id_label">Kitambulisho %1$s…</string>
     <string name="forward_media_done">Imetumwa</string>
     <string name="forward_media_failed">Imeshindikana kutuma. Jaribu tena.</string>
+    <string name="video_trim_title">Chagua sehemu ya kutuma</string>
+    <string name="video_trim_range">Sehemu: %1$s hadi %2$s</string>
+    <string name="video_trim_start">Mwanzo</string>
+    <string name="video_trim_end">Mwisho</string>
+    <string name="video_failed">Imeshindikana kuandaa video hii. Jaribu sehemu fupi zaidi.</string>
 </resources>
