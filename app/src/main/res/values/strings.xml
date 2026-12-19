@@ -659,4 +659,21 @@
     <string name="already_on_call">You\'re already on a call.</string>
     <string name="message_sending">Sending…</string>
     <string name="message_failed_tap">Not sent. Tap to try again, hold to delete.</string>
+    <string name="backup_use_recovery_key">Use a recovery key (recommended)</string>
+    <string name="backup_use_passphrase">Use my own passphrase instead</string>
+    <string name="backup_recovery_key_body">This is your recovery key. Write it down or save it in a password manager. You\'ll need it to read your encrypted chats on a new phone. Nobody, not even CommonGround, can recover it for you.</string>
+    <string name="backup_recovery_key_saved">I\'ve saved my recovery key</string>
+    <string name="copy_button">Copy</string>
+    <string name="copied">Copied</string>
+    <string name="backup_passphrase_min">Passphrase (at least %1$d characters)</string>
+    <string name="backup_confirm_passphrase">Confirm passphrase</string>
+    <string name="backup_auto_on">Your backup now updates by itself when you start new chats.</string>
+    <string name="restore_secret_label">PIN, passphrase or recovery key</string>
+    <string name="safety_code_title">Security code</string>
+    <string name="safety_code_body">Compare these numbers with %1$s in person or on a call. If they match, nobody else is reading this chat.</string>
+    <string name="safety_code_verified">Verified</string>
+    <string name="safety_code_mark_verified">Mark as verified</string>
+    <string name="safety_code_unavailable">The security code can\'t be loaded right now. Check your connection.</string>
+    <string name="verify_security_code">Verify security code</string>
+    <string name="security_code_changed_notice">The security code with %1$s changed, for example after a new phone. Tap to verify.</string>
 </resources>

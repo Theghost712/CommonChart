@@ -35,6 +35,19 @@ object LocalData {
         }
     }
 
+    /**
+     * Opened (decrypted) voice notes and files are cached so they play quickly. Copies older than a
+     * day are deleted; call at launch, off the main thread.
+     */
+    fun trimDecryptedCache(context: Context, maxAgeMs: Long = 24L * 60 * 60 * 1000) {
+        val cutoff = System.currentTimeMillis() - maxAgeMs
+        listOf("chat-media", "shared").forEach { name ->
+            File(context.cacheDir, name).listFiles()?.forEach { file ->
+                if (file.lastModified() < cutoff) file.deleteRecursively()
+            }
+        }
+    }
+
     private fun deleteChildren(dir: File?) {
         dir?.listFiles()?.forEach { it.deleteRecursively() }
     }

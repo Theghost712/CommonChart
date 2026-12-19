@@ -78,6 +78,9 @@ class MainActivity : ComponentActivity() {
         com.example.commonground.data.local.ThemeStore.load(applicationContext)
         com.example.commonground.data.local.TextSizeStore.load(applicationContext)
         GroupCallAlerts.init(applicationContext)
+        // Old decrypted copies of voice notes and files don't stay on the phone.
+        val appContext = applicationContext
+        Thread { LocalData.trimDecryptedCache(appContext) }.start()
         handleOpenIntent(intent)
 
         setContent {

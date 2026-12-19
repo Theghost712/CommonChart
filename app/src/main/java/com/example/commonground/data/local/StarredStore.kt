@@ -21,11 +21,16 @@ object StarredStore {
     private const val KEY = "items"
     private val gson = Gson()
 
+    /** The stored text is sealed with a Keystore key, so starred encrypted messages aren't readable on disk. */
+    private val box = com.example.commonground.data.auth.SecureBox("cg_starred_v1")
+
     fun all(context: Context): List<Starred> {
-        val raw = prefs(context).getString(KEY, null) ?: return emptyList()
+        val stored = prefs(context).getString(KEY, null) ?: return emptyList()
+        // Lists saved before sealing are plain JSON; they are read once and sealed on the next save.
+        val json = if (stored.startsWith("[")) stored else box.open(stored) ?: return emptyList()
         return runCatching {
-            gson.fromJson<List<Starred>>(raw, object : TypeToken<List<Starred>>() {}.type)
-        }.getOrDefault(emptyList())
+            gson.fromJson<List<Starred>>(json, object : TypeToken<List<Starred>>() {}.type)
+        }.getOrNull() ?: emptyList()
     }
 
     fun ids(context: Context): Set<Int> = all(context).map { it.messageId }.toSet()
@@ -40,7 +45,7 @@ object StarredStore {
     }
 
     private fun save(context: Context, items: List<Starred>) {
-        prefs(context).edit().putString(KEY, gson.toJson(items)).apply()
+        prefs(context).edit().putString(KEY, box.seal(gson.toJson(items))).apply()
     }
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

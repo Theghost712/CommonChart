@@ -659,4 +659,21 @@
     <string name="already_on_call">Tayari uko kwenye simu.</string>
     <string name="message_sending">Inatuma…</string>
     <string name="message_failed_tap">Haujatumwa. Gusa kujaribu tena, shikilia kufuta.</string>
+    <string name="backup_use_recovery_key">Tumia ufunguo wa kurejesha (inapendekezwa)</string>
+    <string name="backup_use_passphrase">Tumia neno siri langu badala yake</string>
+    <string name="backup_recovery_key_body">Huu ni ufunguo wako wa kurejesha. Uandike au uuhifadhi kwenye programu ya kuhifadhi manenosiri. Utauhitaji kusoma mazungumzo yako yaliyosimbwa kwenye simu mpya. Hakuna mtu, hata CommonGround, anayeweza kukurejeshea.</string>
+    <string name="backup_recovery_key_saved">Nimehifadhi ufunguo wangu wa kurejesha</string>
+    <string name="copy_button">Nakili</string>
+    <string name="copied">Imenakiliwa</string>
+    <string name="backup_passphrase_min">Neno siri (angalau herufi %1$d)</string>
+    <string name="backup_confirm_passphrase">Thibitisha neno siri</string>
+    <string name="backup_auto_on">Nakala yako sasa inajisasisha yenyewe unapoanzisha mazungumzo mapya.</string>
+    <string name="restore_secret_label">PIN, neno siri au ufunguo wa kurejesha</string>
+    <string name="safety_code_title">Namba ya usalama</string>
+    <string name="safety_code_body">Linganisha namba hizi na %1$s ana kwa ana au kwenye simu. Zikilingana, hakuna mtu mwingine anayesoma mazungumzo haya.</string>
+    <string name="safety_code_verified">Imethibitishwa</string>
+    <string name="safety_code_mark_verified">Weka kuwa imethibitishwa</string>
+    <string name="safety_code_unavailable">Namba ya usalama haiwezi kupakiwa sasa hivi. Angalia mtandao wako.</string>
+    <string name="verify_security_code">Thibitisha namba ya usalama</string>
+    <string name="security_code_changed_notice">Namba ya usalama na %1$s imebadilika, kwa mfano baada ya simu mpya. Gusa kuthibitisha.</string>
 </resources>

@@ -187,6 +187,19 @@ fun ChatScreen(
     var chatSearch by remember { mutableStateOf("") }
     var showMedia by remember { mutableStateOf(false) }
     var showContact by remember { mutableStateOf(false) }
+    // A direct chat's devices changed since last time (a new phone): offer to verify the security code.
+    var securityChanged by remember { mutableStateOf(false) }
+    var showSafetyCode by remember { mutableStateOf(false) }
+    if (showSafetyCode) {
+        com.example.commonground.e2ee.SafetyCodeDialog(
+            conversationId = conversationId,
+            name = contactName,
+            onDismiss = {
+                showSafetyCode = false
+                securityChanged = E2ee.securityCodeChanged(conversationId)
+            }
+        )
+    }
     var muted by remember { mutableStateOf(com.example.commonground.data.local.MuteStore.isMuted(chatContext, conversationId)) }
     if (showContact) {
         ContactCardDialog(conversationId = conversationId, fallbackName = contactName, onDismiss = { showContact = false })
@@ -688,7 +701,12 @@ fun ChatScreen(
             ApiClient.service.getConversation(conversationId).body()?.let {
                 canPost = it.canPost
                 conversationInfo = it
+                // Someone left the group: a new chat key keeps them out of what comes next.
+                if (it.conversationType == "group") {
+                    E2ee.rotateIfMembersLeft(conversationId, it.members.mapNotNull { member -> member.user?.id }.toSet())
+                }
             }
+            securityChanged = E2ee.securityCodeChanged(conversationId)
             val response = ApiClient.service.getMessages(conversationId)
             if (response.isSuccessful) {
                 // The server sends the newest messages; older ones this phone kept are merged in.
@@ -1053,6 +1071,22 @@ fun ChatScreen(
                                 onDiscard = { ChatOutbox.discard(pending.localId) }
                             )
                         }
+                    }
+                }
+
+                if (securityChanged && conversationInfo?.conversationType == "direct") {
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .clickable { showSafetyCode = true }
+                    ) {
+                        Text(
+                            text = t(R.string.security_code_changed_notice, contactName),
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(10.dp)
+                        )
                     }
                 }
 
