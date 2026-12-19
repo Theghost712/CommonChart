@@ -1172,6 +1172,21 @@ fun ChatScreen(
                     }
                 }
 
+                // @mentions: while typing "@name" in a group, offer the members to tag.
+                if (canPost && isGroup) {
+                    val mentionQuery = activeMentionQuery(messageText)
+                    if (mentionQuery != null) {
+                        MentionSuggestions(
+                            candidates = mentionCandidates(
+                                conversationInfo?.members?.mapNotNull { it.user }.orEmpty(),
+                                currentUsername,
+                                mentionQuery
+                            ),
+                            onPick = { user -> messageText = insertMention(messageText, user.username) }
+                        )
+                    }
+                }
+
                 if (canPost) {
                 Row(
                     modifier = Modifier
@@ -1754,7 +1769,10 @@ private fun MessageBubble(
                             onOption = onPollOption
                         )
                         else -> Text(
-                            text = message.body,
+                            text = mentionAnnotated(
+                                message.body,
+                                if (isMine) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.primary
+                            ),
                             modifier = Modifier.weight(1f, fill = false)
                         )
                     }
