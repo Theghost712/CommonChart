@@ -70,7 +70,6 @@ object PendingOpen {
 object MessageAlerts {
     private const val TAG = "MessageAlerts"
     private const val CHANNEL_ID = "messages"
-    private const val RECONNECT_DELAY_MS = 3_000L
     private const val NOTIFICATION_BASE_ID = 4_000
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -102,10 +101,12 @@ object MessageAlerts {
     fun connect() {
         if (socketJob != null) return
         socketJob = scope.launch {
+            val backoff = com.example.commonground.core.network.Backoff()
             while (isActive) {
+                val openedAt = System.currentTimeMillis()
                 openSocket()
                 if (!isActive) break
-                delay(RECONNECT_DELAY_MS)
+                delay(backoff.nextDelay(System.currentTimeMillis() - openedAt))
             }
         }
     }

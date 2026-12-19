@@ -22,6 +22,7 @@ object LocalData {
     fun wipeAccountData(context: Context) {
         val app = context.applicationContext
         MessageLocalStore.clearAll(app)
+        ChatOutbox.clear()
         E2ee.wipeLocal()
         ACCOUNT_PREFS.forEach { name ->
             app.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().apply()

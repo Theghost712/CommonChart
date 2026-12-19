@@ -83,7 +83,18 @@ fun CommunitiesTab(onOpenConversation: (Int, String) -> Unit) {
         try {
             val response = ApiClient.service.getCommunities()
             if (response.isSuccessful) {
-                communities = response.body()?.results ?: emptyList()
+                // Follow every page, so communities past the first page appear too.
+                val all = response.body()?.results.orEmpty().toMutableList()
+                var next = response.body()?.next
+                var pages = 1
+                while (!next.isNullOrBlank() && pages < com.example.commonground.data.remote.MAX_LIST_PAGES) {
+                    val more = ApiClient.paging.communitiesPage(next)
+                    if (!more.isSuccessful) break
+                    all += more.body()?.results.orEmpty()
+                    next = more.body()?.next
+                    pages++
+                }
+                communities = all.distinctBy { it.id }
             } else {
                 error = t(R.string.community_load_failed, response.code())
             }

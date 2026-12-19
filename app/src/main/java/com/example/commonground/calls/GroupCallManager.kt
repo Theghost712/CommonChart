@@ -197,9 +197,9 @@ object GroupCallManager {
         localAudio = null
         audioSource?.dispose()
         audioSource = null
-        audioManager()?.apply {
-            isSpeakerphoneOn = false
-            mode = AudioManager.MODE_NORMAL
+        audioManager()?.let {
+            CallManager.routeToSpeaker(it, false)
+            it.mode = AudioManager.MODE_NORMAL
         }
         _state.value = State()
     }

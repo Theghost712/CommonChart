@@ -115,7 +115,18 @@ fun HomeScreen(
             val response = ApiClient.service.getConversations(query.trim().ifEmpty { null })
 
             if (response.isSuccessful) {
-                conversations = response.body()?.results ?: emptyList()
+                // The server pages the list; follow every page so older chats appear too.
+                val all = response.body()?.results.orEmpty().toMutableList()
+                var next = response.body()?.next
+                var pages = 1
+                while (!next.isNullOrBlank() && pages < com.example.commonground.data.remote.MAX_LIST_PAGES) {
+                    val more = ApiClient.paging.conversationsPage(next)
+                    if (!more.isSuccessful) break
+                    all += more.body()?.results.orEmpty()
+                    next = more.body()?.next
+                    pages++
+                }
+                conversations = all.distinctBy { it.id }
             } else {
                 error = when (response.code()) {
                     401 -> t(R.string.session_expired)
