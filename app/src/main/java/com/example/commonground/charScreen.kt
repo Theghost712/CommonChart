@@ -1790,6 +1790,17 @@ private fun MessageBubble(
                         )
                     }
                 }
+                // A web link in a text message gets a preview card (fetched on this phone).
+                if (!message.isDeleted && message.kind == "text") {
+                    firstLinkIn(message.body)?.let { link ->
+                        Column(modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 10.dp)) {
+                            LinkPreviewCard(
+                                url = link,
+                                contentColor = if (isMine) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
               }
             }
         }
