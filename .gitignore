@@ -13,3 +13,10 @@
 .externalNativeBuild
 .cxx
 local.properties
+
+# Editor backups and IDE project files
+.idea/
+*.backup
+*.backup-home
+*.backup-chat
+*.bak
