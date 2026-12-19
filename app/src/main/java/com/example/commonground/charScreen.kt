@@ -83,6 +83,8 @@ import com.example.commonground.e2ee.EncryptedFileBubble
 import com.example.commonground.e2ee.EncryptedPhotoBubble
 import com.example.commonground.e2ee.EncryptedVoiceBubble
 import com.example.commonground.e2ee.SealedPayload
+import com.example.commonground.e2ee.ReplyRef
+import com.example.commonground.core.AppVisibility
 import com.example.commonground.e2ee.preparePhotoForChat
 import com.example.commonground.e2ee.uploadEncryptedMedia
 import com.example.commonground.e2ee.withPollState
@@ -155,7 +157,7 @@ private fun RecordingIndicator(elapsedMs: Long, willCancel: Boolean, locked: Boo
             text = when {
                 locked -> t(R.string.recording_locked)
                 willCancel -> t(R.string.release_to_cancel)
-                else -> "◀ Slide to cancel · ▲ Lock"
+                else -> t(R.string.slide_to_cancel_lock)
             },
             color = if (willCancel) MaterialTheme.colorScheme.error
             else MaterialTheme.colorScheme.onSurfaceVariant
@@ -251,6 +253,15 @@ fun ChatScreen(
     val voiceRecorder = remember { VoiceRecorder(context) }
 
     var typingUser by remember { mutableStateOf<String?>(null) }
+    // Messages arrived while the app was in the background: marked read once it is on screen again.
+    var pendingRead by remember { mutableStateOf(false) }
+    val appVisible by AppVisibility.visible.collectAsState()
+    LaunchedEffect(appVisible, pendingRead) {
+        if (appVisible && pendingRead) {
+            pendingRead = false
+            markAsRead(conversationId)
+        }
+    }
     var liveSocket by remember { mutableStateOf<WebSocket?>(null) }
     var lastTypingSentAt by remember { mutableStateOf(0L) }
     val presenceMap by PresenceTracker.people.collectAsState()
@@ -277,8 +288,9 @@ fun ChatScreen(
     fun addMessage(newMessage: MessageItem) {
         if (messages.none { it.id == newMessage.id }) {
             val revealed = revealMessage(conversationId, newMessage)
-            messages = messages + revealed
-            MessageLocalStore.appendMessage(context, conversationId, revealed)
+            messages = withoutReplays(messages + revealed)
+            // Stored as the server sent it: encrypted text is never written to disk opened.
+            MessageLocalStore.appendMessage(context, conversationId, newMessage)
         }
     }
 
@@ -650,7 +662,7 @@ fun ChatScreen(
     LaunchedEffect(conversationId, loadAttempt) {
         val cached = MessageLocalStore.loadMessages(context, conversationId)
         if (cached.isNotEmpty()) {
-            messages = cached.map { revealMessage(conversationId, it) }
+            messages = withoutReplays(withContext(Dispatchers.Default) { cached.map { revealMessage(conversationId, it) } })
             isLoading = false
         } else {
             isLoading = true
@@ -665,10 +677,11 @@ fun ChatScreen(
             }
             val response = ApiClient.service.getMessages(conversationId)
             if (response.isSuccessful) {
-                val fetched = (response.body() ?: emptyList()).map { revealMessage(conversationId, it) }
-                messages = fetched
-                MessageLocalStore.saveMessages(context, conversationId, fetched)
-                markAsRead(conversationId)
+                // The server sends the newest messages; older ones this phone kept are merged in.
+                val merged = MessageLocalStore.mergeWithServer(cached, response.body() ?: emptyList())
+                messages = withoutReplays(withContext(Dispatchers.Default) { merged.map { revealMessage(conversationId, it) } })
+                MessageLocalStore.saveMessages(context, conversationId, merged)
+                if (AppVisibility.isVisible) markAsRead(conversationId) else pendingRead = true
             } else {
                 if (messages.isEmpty()) {
                     errorMessage = t(R.string.load_failed, response.code())
@@ -707,15 +720,24 @@ fun ChatScreen(
     // Keep a live connection open for as long as the screen is shown.
     LaunchedEffect(conversationId) {
         var typingClear: kotlinx.coroutines.Job? = null
+        // After a dropped connection, the history is fetched again so missed messages appear.
+        val dropped = java.util.concurrent.atomic.AtomicBoolean(false)
         while (true) {
-            val closeCode = openLiveConnection(conversationId, onSocket = { liveSocket = it }) { event ->
+            val closeCode = openLiveConnection(
+                conversationId,
+                onSocket = { socket ->
+                    liveSocket = socket
+                    if (socket != null && dropped.getAndSet(false)) loadAttempt++
+                }
+            ) { event ->
                 val incoming = event.message
                 if (event.type == "message.created" && incoming != null) {
                     launch {
                         // Our own sends are added straight away; the echo is skipped here.
                         addMessage(incoming)
                         if (incoming.senderUsername != currentUsername) {
-                            markAsRead(conversationId)
+                            // Only mark read while the user can see the chat.
+                            if (AppVisibility.isVisible) markAsRead(conversationId) else pendingRead = true
                         }
                     }
                 } else if (event.type == "typing") {
@@ -758,6 +780,7 @@ fun ChatScreen(
                 Log.w(TAG, "Live updates stopped for conversation $conversationId (close $closeCode)")
                 break
             }
+            dropped.set(true)
             delay(RECONNECT_DELAY_MS)
         }
     }
@@ -1032,7 +1055,7 @@ fun ChatScreen(
                                     color = MaterialTheme.colorScheme.primary
                                 )
                                 Text(
-                                    text = replyingToMessage?.body ?: "",
+                                    text = replyingToMessage?.let { replyPreviewOf(it) } ?: "",
                                     style = MaterialTheme.typography.bodySmall,
                                     maxLines = 1
                                 )
@@ -1241,8 +1264,12 @@ fun ChatScreen(
                                     if (epoch == null) {
                                         errorMessage = notReadyMessage(); needsNewKey = true
                                     } else {
-                                        runSend(t(R.string.send_failed), onSuccess = { messageText = "" }) {
-                                            val ciphertext = E2ee.encryptText(conversationId, epoch, textToSend)
+                                        val replyRef = replyingToMessage?.let { replyRefOf(it) }
+                                        runSend(t(R.string.send_failed), onSuccess = {
+                                            messageText = ""
+                                            replyingToMessage = null
+                                        }) {
+                                            val ciphertext = E2ee.sealText(conversationId, epoch, textToSend, replyRef)
                                             ApiClient.service.sendMessage(
                                                 conversationId,
                                                 SendMessageRequest(body = "", encrypted = true, ciphertext = ciphertext, keyEpoch = epoch)
@@ -1406,7 +1433,7 @@ private fun keepMyVotes(previous: ChatPoll?, fresh: ChatPoll): ChatPoll =
 
 /** The text a chat search looks through: the opened text for encrypted messages, the body otherwise. */
 private fun messageSearchText(message: MessageItem): String =
-    if (message.encrypted) message.decrypted?.text.orEmpty() else message.body
+    message.body
 
 /** The search box that replaces the chat title while searching. */
 @Composable
@@ -1584,6 +1611,8 @@ private fun MessageBubble(
                         onLongClick = { if (selectionMode) onToggleSelect() else showMenu = true }
                     )
             ) {
+              Column {
+                if (!message.isDeleted) sealed?.replyTo?.let { ReplyQuote(it) }
                 Row(
                     modifier = Modifier.padding(12.dp),
                     verticalAlignment = Alignment.Bottom
@@ -1656,6 +1685,7 @@ private fun MessageBubble(
                         )
                     }
                 }
+              }
             }
         }
         // Reaction chips sit on the bottom edge of the bubble, as in WhatsApp.
@@ -1760,18 +1790,88 @@ private fun MessageBubble(
 }
 
 /** Marks the conversation read on the server. Best-effort: failures are logged, never shown. */
-/** Turns an encrypted message into readable text on this phone. Other messages are returned as they are. */
+/**
+ * Turns an encrypted message into readable text on this phone. Other messages are returned as they are.
+ * A message whose sealed sender isn't the sender the server reports is replaced by a warning.
+ */
 private fun revealMessage(conversationId: Int, message: MessageItem): MessageItem {
     if (!message.encrypted) return message
-    val unreadable = "🔒 Can't open this message on this phone"
+    val unreadable = t(R.string.message_unreadable_here)
     val epoch = message.keyEpoch ?: return message.copy(body = unreadable)
-    // Plain text messages are sealed directly. Everything else carries a structured payload.
     if (message.kind == "text") {
-        return message.copy(body = E2ee.decryptText(conversationId, epoch, message.ciphertext) ?: unreadable)
+        val (text, payload) = E2ee.openText(conversationId, epoch, message.ciphertext)
+            ?: return message.copy(body = unreadable)
+        if (payload != null && !senderMatches(payload, message)) {
+            return message.copy(body = t(R.string.message_sender_mismatch))
+        }
+        return message.copy(body = text, decrypted = payload)
     }
+    // Everything else carries a structured payload.
     val payload = E2ee.openPayload(conversationId, epoch, message.ciphertext)
         ?: return message.copy(body = unreadable)
+    if (!senderMatches(payload, message)) return message.copy(body = t(R.string.message_sender_mismatch))
     return message.copy(body = payload.text, decrypted = payload)
+}
+
+/** Messages sealed before sender binding have no sender id; newer ones must match the server's sender. */
+private fun senderMatches(payload: SealedPayload, message: MessageItem): Boolean =
+    payload.senderId == 0 || payload.senderId == message.sender
+
+/**
+ * Hides replayed messages: a sealed message id seen earlier in the chat means the server sent the
+ * same encrypted message twice. The first copy stays.
+ */
+private fun withoutReplays(list: List<MessageItem>): List<MessageItem> {
+    val seen = HashSet<String>()
+    return list.filter { message ->
+        val mid = message.decrypted?.mid.orEmpty()
+        mid.isEmpty() || seen.add(mid)
+    }
+}
+
+/** A short text for what a message is, for reply previews. */
+private fun replyPreviewOf(message: MessageItem): String {
+    val sealed = message.decrypted
+    val type = sealed?.type ?: message.kind
+    return when (type) {
+        "photo" -> sealed?.text?.takeIf { it.isNotBlank() } ?: t(R.string.media_photo)
+        "voice" -> t(R.string.media_voice)
+        "video" -> t(R.string.media_video)
+        "file" -> sealed?.name?.takeIf { it.isNotBlank() } ?: message.fileName ?: t(R.string.media_file)
+        else -> message.body
+    }
+}
+
+private fun replyRefOf(message: MessageItem): ReplyRef = ReplyRef(
+    id = message.id,
+    sender = message.senderDisplayName?.takeIf { it.isNotBlank() } ?: message.senderUsername.orEmpty(),
+    preview = replyPreviewOf(message).take(160)
+)
+
+/** The quoted message at the top of a reply. */
+@Composable
+private fun ReplyQuote(reply: ReplyRef) {
+    Column(
+        modifier = Modifier
+            .padding(start = 8.dp, end = 8.dp, top = 8.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f))
+            .padding(horizontal = 8.dp, vertical = 6.dp)
+    ) {
+        Text(
+            text = reply.sender,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.primary,
+            maxLines = 1
+        )
+        Text(
+            text = reply.preview,
+            fontSize = 13.sp,
+            maxLines = 2,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+        )
+    }
 }
 
 /** Blue used for the "read" double tick, as in WhatsApp. */

@@ -10,9 +10,8 @@ object ForwardDraft {
     private var targetId: Int? = null
     private var text: String = ""
 
-    /** The text to forward. Encrypted messages forward the text this phone has already opened. */
-    fun textOf(message: MessageItem): String =
-        if (message.encrypted) message.decrypted?.text.orEmpty() else message.body
+    /** The text to forward. Encrypted messages forward the text this phone has already opened (their body). */
+    fun textOf(message: MessageItem): String = message.body
 
     fun set(conversationId: Int, body: String) {
         targetId = conversationId

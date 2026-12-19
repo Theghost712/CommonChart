@@ -25,7 +25,20 @@ data class SealedPayload(
     val options: List<String> = emptyList(),
     @SerializedName("allows_multiple") val allowsMultiple: Boolean = false,
     /** Option indexes this voter picked, in a poll_vote payload. */
-    val choices: List<Int> = emptyList()
+    val choices: List<Int> = emptyList(),
+    /** The sender's user id, sealed in so the server can't show this message as someone else's. 0 on old messages. */
+    @SerializedName("sender_id") val senderId: Int = 0,
+    /** A random id for this message. A second message with the same id is a replay and is hidden. */
+    val mid: String = "",
+    /** The message this one answers, when it is a reply. */
+    @SerializedName("reply_to") val replyTo: ReplyRef? = null
+)
+
+/** What a reply shows of the message it answers. Sealed with the reply, so the server never sees it. */
+data class ReplyRef(
+    val id: Int = 0,
+    val sender: String = "",
+    val preview: String = ""
 )
 
 /**

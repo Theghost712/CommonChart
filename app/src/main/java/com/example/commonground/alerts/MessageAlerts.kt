@@ -1,5 +1,7 @@
 package com.example.commonground.alerts
 
+import com.example.commonground.core.AppVisibility
+
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -178,8 +180,9 @@ object MessageAlerts {
         // The list shows the new message and its unread count, wherever the user is.
         ChatUpdates.bump()
 
-        // A chat that is open reads the message straight away, so it doesn't need a popup.
-        if (ActiveChat.conversationId == conversationId) return
+        // A chat that is open on screen reads the message straight away, so it doesn't need a popup.
+        // In the background (screen off, another app in front) it still notifies.
+        if (ActiveChat.conversationId == conversationId && AppVisibility.isVisible) return
 
         val context = appContext ?: return
         if (!canNotify(context)) return

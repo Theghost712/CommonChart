@@ -1,5 +1,8 @@
 package com.example.commonground
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.saveable.rememberSaveable
+
 import com.example.commonground.calls.CallManager
 import androidx.compose.material.icons.filled.Videocam
 import java.time.Instant
@@ -75,7 +78,9 @@ fun HomeScreen(
     var error by remember { mutableStateOf("") }
     var search by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf("All") }
-    var selectedTab by remember { mutableStateOf("Chats") }
+    var selectedTab by rememberSaveable { mutableStateOf("Chats") }
+    // Back on another tab returns to Chats first; Back on Chats leaves the app as usual.
+    BackHandler(enabled = selectedTab != "Chats") { selectedTab = "Chats" }
     var statusAddRequest by remember { mutableIntStateOf(0) }
     var statusTextRequest by remember { mutableIntStateOf(0) }
     var statusPrivacyRequest by remember { mutableIntStateOf(0) }
