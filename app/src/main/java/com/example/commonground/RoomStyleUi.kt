@@ -148,6 +148,8 @@ fun SendIcon(tint: Color, modifier: Modifier = Modifier) {
  */
 fun roomContentColor(style: RoomStyle, hasImage: Boolean): Color? = when {
     hasImage -> Color.White // the image is darkened by a scrim, so white text reads on it
+    // The default room follows the app theme (light grey or near-black), so its text does too.
+    style.backgroundColor == DEFAULT_ROOM_COLOR -> null
     style.backgroundColor != null -> {
         val background = Color(style.backgroundColor)
         if (background.luminance() < 0.5f) Color.White else Color.Black

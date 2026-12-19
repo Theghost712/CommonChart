@@ -266,7 +266,7 @@ fun ChatScreen(
     val roomImage = rememberRoomImage(roomStyle.imageUri)
     val roomContent = roomContentColor(roomStyle, hasImage = roomImage != null)
     // Message box and send button, as the user styled them for this chat.
-    val composerBox = roomStyle.boxColor?.let { Color(it) } ?: Color.White
+    val composerBox = roomStyle.boxColor?.let { Color(it) } ?: if (appIsDark()) com.example.commonground.ui.theme.DarkSurface else Color.White
     val composerShape = composerBoxShape(roomStyle.boxShape)
     val sendColor = roomStyle.sendColor?.let { Color(it) } ?: MaterialTheme.colorScheme.primary
     val sendShape = sendButtonShape(roomStyle.sendShape)
