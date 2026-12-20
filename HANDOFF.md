@@ -119,6 +119,14 @@ Build these on-device (they need a phone to judge). Each is client-side unless m
 **[needs backend]**. Keep Swahili parity and the conventions above.
 
 ### Already added by the cloud session (verify on device)
+- **Swipe-to-reply** (overnight pass): drag a message right past 64dp to reply. `charScreen.kt`
+  `MessageBubble`. Not yet tried by hand on the phone.
+- **Add by QR code** (overnight pass): account page has "Show my QR code"
+  (`commonground://user/<username>`); Chats menu has "Scan QR code" that opens a direct chat for a
+  contact code or joins for an invite. `ContactQr.kt`. Scanning needs a second phone or screen.
+- **Inline translation** (overnight pass): long-press → Translate. ML Kit, Swahili ⇄ English,
+  on-device. Dependency is `com.google.mlkit:translate:17.0.3` (the spec's `translation` name was
+  wrong). `Translate.kt`. Verified on the phone by `TranslateDeviceTest`.
 - **Data saver** (Settings → Storage → "Use less data"): photos don't auto-download on mobile
   data; the bubble shows "Tap to load photo"; on Wi-Fi they always load. Code:
   `data/local/DataSaverStore.kt`, `ChatMedia.kt` `PhotoBubble`, toggle in `SettingsStoragePage`.
