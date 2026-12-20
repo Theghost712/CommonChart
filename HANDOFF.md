@@ -44,6 +44,9 @@ adb logcat --pid=$(adb shell pidof -s tz.co.commonground)   # watch for crashes
 
 ## Remaining work
 
+Status after the overnight client pass (each item below is a commit on this branch; the
+list is ordered as it was handed over).
+
 ### Needs the CommonGround backend (not doable in the app alone)
 - FCM push to wake a closed app (messages + incoming calls).
 - Message scroll-back (server returns only the latest 100; no paging).
@@ -54,25 +57,46 @@ adb logcat --pid=$(adb shell pidof -s tz.co.commonground)   # watch for crashes
   who-can-add-to-groups.
 - Hashed contact matching (server matches on hashes).
 - Short-lived TURN credentials; https + domain for release.
+- **Message edit and pin**: no endpoints in the app. Edit must re-seal the payload, so it
+  needs a server contract first.
+- **Group video on an SFU** (LiveKit or mediasoup): needs the media server and a token endpoint.
+- **Community events: create and RSVP**: the app only lists events (`GET api/v1/events/`) and
+  shares them into chats.
+- **Stories: "Viewed by"**: no viewers endpoint.
+- **Server events the client now handles but the server may not send yet**:
+  `message.reactions` (`message_id`, `reactions`) and `message.deleted` (`message_id`).
+  Without them, reactions and deletes only appear after a reload.
+- **Server kind for video**: video is sent as an encrypted `video` message
+  (`kind=video`, sealed type `video`). Confirm the upload endpoint accepts it.
 
-### Client-side features (doable on this machine)
-- Messages: edit, pin, @mentions, link previews, forward media (text-only today),
-  live deletes & reactions over the socket.
-- Media: thumbnails, upload progress, in-app video playback (Media3 ExoPlayer), video
-  compression/trim (Media3 Transformer).
-- Group video on a media server / SFU (LiveKit or mediasoup).
-- Invite QR codes; community event create + RSVP.
-- Stories: saved default audience, "Viewed by" list, background upload (WorkManager).
+### Client-side features
+- Messages: ✅ @mentions in groups · ✅ link previews (fetched on the phone; private and
+  local addresses refused; no session cookie) · ✅ forward photos, voice notes and files ·
+  ✅ live reactions and deletes over the chat socket (needs the server events above).
+- Media: ✅ thumbnails (server `thumb_url`) and full-screen photo view · ✅ upload progress ·
+  ✅ in-app video playback (Media3 1.11.1; encrypted video is decrypted to cache first) ·
+  ✅ video send: pick, trim (max 2 minutes), re-encode to 720p, 25 MB limit.
+- Invites: ✅ QR code shown in the invite dialog · ✅ join by scanning a QR code (CameraX
+  1.7.0 with ZXing decode on the phone).
+- Stories: ✅ default audience remembered on the phone (followers / close friends only) ·
+  ✅ posting runs in a WorkManager worker (retries network and 5xx, six tries max).
 
 ### Phase 2 tidy-up
-- Merge the 4 WebSockets (chat, alerts, presence, calls) into one connection. They already
-  have exponential backoff + catch-up-on-reconnect, so this is cleanup, not a bug.
+- Merge the 4 WebSockets (chat, alerts, presence, calls) into one connection. Blocked on a
+  server endpoint that multiplexes them; they already have backoff and catch-up.
 
 ### Phase 5 engineering quality
-- Move screens to ViewModels + repositories + Navigation Compose, with Hilt.
-- UI/instrumented tests (sign-in, send a message); more encryption/session unit tests.
-- Crash reporting (Crashlytics or Sentry).
-- Bump `lifecycle` and `activity-compose` together (`core-ktx` is already at 1.20.0).
+- ✅ `lifecycle-runtime-ktx` 2.11.1 and `activity-compose` 1.13.1, bumped together.
+- ✅ Lint errors from the bump fixed (`LocalActivity`; Media3 `@OptIn`, with one scoped lint
+  suppression in `app/lint.xml` for the two video files).
+- ✅ Unit tests: mentions, link previews, QR matrix and decode, upload progress writer,
+  sealed payload wire names, replay and sender checks (36 tests in total).
+- ✅ Instrumented test on the device: the mention picker (`MentionSuggestionsTest`).
+- Not started: move screens to ViewModels + repositories + Navigation Compose with Hilt.
+  This touches most of the ~20k lines and needs a plan, not an overnight pass.
+- Not started: crash reporting. It needs a choice of service (Crashlytics or Sentry) and an
+  account. Note that a third-party crash reporter would send stack traces off the phone in an
+  end-to-end encrypted app.
 
 ## Already done (phases 1–3 + the high-value slice of 4–5)
 
