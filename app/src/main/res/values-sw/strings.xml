@@ -737,4 +737,12 @@
     <string name="my_qr_button">Onyesha msimbo wangu wa QR</string>
     <string name="scan_contact_not_found">Hakuna mtu mwenye msimbo huo.</string>
     <string name="scan_not_recognized">Huu si msimbo wa CommonGround.</string>
+    <string name="translate_action">Tafsiri</string>
+    <string name="translate_again">Tafsiri tena</string>
+    <string name="translating">Inatafsiri…</string>
+    <string name="translated_tag">Imetafsiriwa</string>
+    <string name="translate_show_original">Onyesha asili</string>
+    <string name="translate_show_translation">Onyesha tafsiri</string>
+    <string name="translate_unsupported">Kiswahili na Kiingereza pekee ndivyo vinavyoweza kutafsiriwa.</string>
+    <string name="translate_failed">Imeshindwa kutafsiri. Unganisha Wi-Fi ili kupakua modeli ya lugha, kisha ujaribu tena.</string>
 </resources>

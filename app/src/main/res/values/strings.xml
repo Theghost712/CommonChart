@@ -737,4 +737,12 @@
     <string name="my_qr_button">Show my QR code</string>
     <string name="scan_contact_not_found">No one with that code was found.</string>
     <string name="scan_not_recognized">That is not a CommonGround code.</string>
+    <string name="translate_action">Translate</string>
+    <string name="translate_again">Translate again</string>
+    <string name="translating">Translating…</string>
+    <string name="translated_tag">Translated</string>
+    <string name="translate_show_original">Show original</string>
+    <string name="translate_show_translation">Show translation</string>
+    <string name="translate_unsupported">Only Swahili and English can be translated.</string>
+    <string name="translate_failed">Could not translate. Connect to Wi-Fi to download the language model, then try again.</string>
 </resources>

@@ -73,6 +73,8 @@ dependencies {
     implementation(libs.androidx.media3.transformer)
     implementation(libs.androidx.media3.effect)
     implementation(libs.zxing.core)
+    implementation(libs.mlkit.translate)
+    implementation(libs.mlkit.language.id)
     implementation(libs.androidx.work.runtime)
     implementation(libs.androidx.camera.camera2)
     implementation(libs.androidx.camera.lifecycle)

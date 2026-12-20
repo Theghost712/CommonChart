@@ -1787,6 +1787,13 @@ private fun MessageBubble(
     val sealed = message.decrypted
     // Swipe right to reply (WhatsApp-style): the row follows the finger, and past the threshold it replies.
     var swipeX by remember(message.id) { mutableFloatStateOf(0f) }
+    // Inline translation: shows the translation with a "Show original" toggle.
+    val translateScope = rememberCoroutineScope()
+    val context = LocalContext.current
+    var translated by remember(message.id) { mutableStateOf<String?>(null) }
+    var translating by remember(message.id) { mutableStateOf(false) }
+    var showOriginal by remember(message.id) { mutableStateOf(false) }
+    val shownBody = if (translated != null && !showOriginal) translated.orEmpty() else message.body
     val replyThreshold = with(LocalDensity.current) { 64.dp.toPx() }
     val swipeEnabled = !selectionMode && !message.isDeleted
     Box {
@@ -1920,7 +1927,7 @@ private fun MessageBubble(
                         )
                         else -> Text(
                             text = mentionAnnotated(
-                                message.body,
+                                shownBody,
                                 if (isMine) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.primary
                             ),
                             modifier = Modifier.weight(1f, fill = false)
@@ -1937,6 +1944,31 @@ private fun MessageBubble(
                             fontWeight = FontWeight.Bold,
                             color = if (read) readTickColor else MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f),
                             modifier = Modifier.align(Alignment.Bottom)
+                        )
+                    }
+                }
+                if (translating) {
+                    Row(
+                        modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 2.dp)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(t(R.string.translating), fontSize = 11.sp)
+                    }
+                }
+                if (translated != null) {
+                    Row(
+                        modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(t(R.string.translated_tag), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (showOriginal) t(R.string.translate_show_translation) else t(R.string.translate_show_original),
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.clickable { showOriginal = !showOriginal }
                         )
                     }
                 }
@@ -2013,6 +2045,30 @@ private fun MessageBubble(
                     onClick = {
                         showMenu = false
                         onForward(message)
+                    }
+                )
+            }
+            if (message.kind == "text" && !message.isDeleted && message.body.isNotBlank()) {
+                DropdownMenuItem(
+                    text = { Text(if (translated != null) t(R.string.translate_again) else t(R.string.translate_action)) },
+                    onClick = {
+                        showMenu = false
+                        if (!translating) {
+                            translating = true
+                            translateScope.launch {
+                                when (val result = MessageTranslator.translate(message.body)) {
+                                    is MessageTranslator.Result.Done -> {
+                                        translated = result.text
+                                        showOriginal = false
+                                    }
+                                    MessageTranslator.Result.Unsupported ->
+                                        android.widget.Toast.makeText(context, t(R.string.translate_unsupported), android.widget.Toast.LENGTH_SHORT).show()
+                                    MessageTranslator.Result.Failed ->
+                                        android.widget.Toast.makeText(context, t(R.string.translate_failed), android.widget.Toast.LENGTH_LONG).show()
+                                }
+                                translating = false
+                            }
+                        }
                     }
                 )
             }
