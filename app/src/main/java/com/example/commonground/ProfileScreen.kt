@@ -968,6 +968,11 @@ private fun SettingsAccountPage(
         SettingsGroup {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 SettingsInfo(t(R.string.username), "@${p.username}")
+                var showMyQr by remember { mutableStateOf(false) }
+                TextButton(onClick = { showMyQr = true }) { Text(t(R.string.my_qr_button)) }
+                if (showMyQr) {
+                    MyContactQrDialog(username = p.username, onDismiss = { showMyQr = false })
+                }
                 SettingsInfo(t(R.string.email), p.email.ifBlank { "—" })
                 SettingsInfo(
                     t(R.string.two_step),

@@ -731,4 +731,10 @@
     <string name="data_saver_title">Use less data</string>
     <string name="data_saver_desc">Photos won\'t download by themselves on mobile data. Tap a photo to load it. On Wi-Fi they always load.</string>
     <string name="tap_to_load_photo">Tap to load photo</string>
+    <string name="menu_scan_qr">Scan QR code</string>
+    <string name="my_qr_title">My QR code</string>
+    <string name="my_qr_hint">Ask someone to scan this to start a chat with you.</string>
+    <string name="my_qr_button">Show my QR code</string>
+    <string name="scan_contact_not_found">No one with that code was found.</string>
+    <string name="scan_not_recognized">That is not a CommonGround code.</string>
 </resources>

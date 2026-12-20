@@ -731,4 +731,10 @@
     <string name="data_saver_title">Tumia data kidogo</string>
     <string name="data_saver_desc">Picha hazitapakuliwa zenyewe ukitumia data ya simu. Gusa picha ili kuipakua. Kwenye Wi-Fi hupakuliwa daima.</string>
     <string name="tap_to_load_photo">Gusa kupakua picha</string>
+    <string name="menu_scan_qr">Changanua msimbo wa QR</string>
+    <string name="my_qr_title">Msimbo wangu wa QR</string>
+    <string name="my_qr_hint">Mwombe mtu achanganue huu ili aanze mazungumzo nawe.</string>
+    <string name="my_qr_button">Onyesha msimbo wangu wa QR</string>
+    <string name="scan_contact_not_found">Hakuna mtu mwenye msimbo huo.</string>
+    <string name="scan_not_recognized">Huu si msimbo wa CommonGround.</string>
 </resources>

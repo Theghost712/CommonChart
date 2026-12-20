@@ -107,6 +107,20 @@ fun HomeScreen(
     var messagesTool by remember { mutableStateOf<MessagesTool?>(null) }
     var showNewCall by remember { mutableStateOf(false) }
     var showJoinGroup by remember { mutableStateOf(false) }
+    var showScanQr by remember { mutableStateOf(false) }
+    if (showScanQr) {
+        ScanQrDialog(
+            onOpenChat = { id, title ->
+                showScanQr = false
+                onOpenConversation(id, title)
+            },
+            onJoined = { id ->
+                showScanQr = false
+                onOpenConversation(id, "")
+            },
+            onDismiss = { showScanQr = false }
+        )
+    }
     if (showJoinGroup) {
         JoinGroupDialog(
             onJoined = { id ->
@@ -372,6 +386,7 @@ fun HomeScreen(
                                     when (action) {
                                         MessagesMenuAction.NEW_GROUP -> messagesTool = MessagesTool.NEW_GROUP
                                         MessagesMenuAction.JOIN_GROUP -> showJoinGroup = true
+                                        MessagesMenuAction.SCAN_QR -> showScanQr = true
                                         MessagesMenuAction.BROADCAST -> messagesTool = MessagesTool.BROADCAST
                                         MessagesMenuAction.LINKED_DEVICES -> messagesTool = MessagesTool.LINKED_DEVICES
                                         MessagesMenuAction.STARRED -> messagesTool = MessagesTool.STARRED
