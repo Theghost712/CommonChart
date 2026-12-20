@@ -724,4 +724,8 @@
     <string name="video_trim_start">Start</string>
     <string name="video_trim_end">End</string>
     <string name="video_failed">Could not prepare this video. Try a shorter part.</string>
+    <string name="join_scan">Scan QR code</string>
+    <string name="scan_title">Point the camera at the invite code</string>
+    <string name="scan_need_camera">The camera is needed to read an invite code.</string>
+    <string name="scan_allow">Allow camera</string>
 </resources>

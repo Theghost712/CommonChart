@@ -724,4 +724,8 @@
     <string name="video_trim_start">Mwanzo</string>
     <string name="video_trim_end">Mwisho</string>
     <string name="video_failed">Imeshindikana kuandaa video hii. Jaribu sehemu fupi zaidi.</string>
+    <string name="join_scan">Skena msimbo wa QR</string>
+    <string name="scan_title">Elekeza kamera kwenye msimbo wa mwaliko</string>
+    <string name="scan_need_camera">Kamera inahitajika kusoma msimbo wa mwaliko.</string>
+    <string name="scan_allow">Ruhusu kamera</string>
 </resources>

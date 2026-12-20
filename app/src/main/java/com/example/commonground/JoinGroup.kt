@@ -63,7 +63,36 @@ fun JoinGroupDialog(onJoined: (Int) -> Unit, onDismiss: () -> Unit) {
     var text by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
+    var scanning by remember { mutableStateOf(false) }
     val code = inviteCodeFrom(text)
+
+    // Joins with [invite]; the same path whether the code was typed, pasted or scanned.
+    fun join(invite: String) {
+        scope.launch {
+            busy = true
+            error = ""
+            val joined = joinWithInvite(invite)
+            busy = false
+            if (joined != null) onJoined(joined) else error = t(R.string.join_group_failed)
+        }
+    }
+
+    if (scanning) {
+        QrScannerDialog(
+            onCode = { scanned ->
+                scanning = false
+                val invite = inviteCodeFrom(scanned)
+                if (invite == null) {
+                    text = scanned
+                    error = t(R.string.join_group_failed)
+                } else {
+                    text = scanned
+                    join(invite)
+                }
+            },
+            onDismiss = { scanning = false }
+        )
+    }
 
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
@@ -79,22 +108,14 @@ fun JoinGroupDialog(onJoined: (Int) -> Unit, onDismiss: () -> Unit) {
                     enabled = !busy,
                     modifier = Modifier.fillMaxWidth()
                 )
+                TextButton(enabled = !busy, onClick = { scanning = true }) { Text(t(R.string.join_scan)) }
                 if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
             }
         },
         confirmButton = {
             TextButton(
                 enabled = !busy && code != null,
-                onClick = {
-                    val invite = code ?: return@TextButton
-                    scope.launch {
-                        busy = true
-                        error = ""
-                        val joined = joinWithInvite(invite)
-                        busy = false
-                        if (joined != null) onJoined(joined) else error = t(R.string.join_group_failed)
-                    }
-                }
+                onClick = { code?.let { join(it) } }
             ) { Text(if (busy) t(R.string.joining) else t(R.string.join_button)) }
         },
         dismissButton = {
