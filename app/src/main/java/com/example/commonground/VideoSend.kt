@@ -3,6 +3,7 @@ package com.example.commonground
 import android.content.Context
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import androidx.media3.common.util.UnstableApi
 import android.util.Log
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -62,6 +63,7 @@ fun chatVideoLengthMs(context: Context, uri: Uri): Long {
  * null if the clip failed or came out larger than [maxBytes]. Runs on the main thread, as
  * Media3's Transformer requires; progress (0..1) is reported as it goes.
  */
+@OptIn(markerClass = [UnstableApi::class])
 suspend fun clipVideoForChat(
     context: Context,
     uri: Uri,

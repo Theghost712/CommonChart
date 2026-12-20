@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <!--
+      Media3 is used in these two files, and the calls are wrapped in @OptIn(UnstableApi).
+      Lint still reports the UnstableApi marker itself, which it cannot see as opted in.
+      Suppressed here for these files only, so the check still applies everywhere else.
+    -->
+    <issue id="UnsafeOptInUsageError">
+        <ignore regexp="commonground/Video(Send|Playback)\.kt" />
+    </issue>
+</lint>

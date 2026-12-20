@@ -172,7 +172,7 @@ fun LoginScreen() {
     }
 
     val scope = rememberCoroutineScope()
-    val activity = LocalContext.current as? Activity
+    val activity = androidx.activity.compose.LocalActivity.current
     val appContext = LocalContext.current.applicationContext
 
     // At launch: sign back in with the saved session.

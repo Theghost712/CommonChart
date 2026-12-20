@@ -1,6 +1,7 @@
 package com.example.commonground
 
 import android.net.Uri
+import androidx.media3.common.util.UnstableApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -76,6 +77,7 @@ fun VideoPlayerDialog(url: String?, keyB64: String?, onDismiss: () -> Unit) {
 }
 
 @Composable
+@OptIn(markerClass = [UnstableApi::class])
 private fun VideoPlayer(source: Uri) {
     val context = LocalContext.current
     val player = remember(source) {
