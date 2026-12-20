@@ -110,3 +110,50 @@ link; blocked-contacts list; in-app 2FA management; MessagingStyle notifications
 Mark-as-read + mono icon; image cache; "Show message preview" privacy toggle; the purple
 light/dark theme; the redesigned login screen; and the last hardcoded-string / first-launch-
 language i18n fixes.
+
+---
+
+## Feature backlog — build specs (the "make it loved" list)
+
+Build these on-device (they need a phone to judge). Each is client-side unless marked
+**[needs backend]**. Keep Swahili parity and the conventions above.
+
+### Already added by the cloud session (verify on device)
+- **Data saver** (Settings → Storage → "Use less data"): photos don't auto-download on mobile
+  data; the bubble shows "Tap to load photo"; on Wi-Fi they always load. Code:
+  `data/local/DataSaverStore.kt`, `ChatMedia.kt` `PhotoBubble`, toggle in `SettingsStoragePage`.
+
+### Client-side, highest value
+- **Inline translation (Swahili ⇄ English).** Add `com.google.mlkit:translation:17.0.3`. On a
+  message's long-press menu add "Translate"; download the on-device model on first use (show a
+  tiny spinner), then show the translated text under the original with a "Translated" tag and a
+  "Show original" toggle. All on-device — no server, no plaintext leaves the phone. Cache the
+  per-message result in memory.
+- **Swipe-to-reply.** In `charScreen.kt`, wrap each message row in a horizontal-drag detector
+  (`pointerInput` + `detectHorizontalDragGestures`, threshold ~64dp, animate the row, show a
+  reply arrow). On release past threshold call the existing `onReply(message)` (it sets
+  `replyingToMessage`). Reply sending already works via `ChatOutbox.send(..., replyRef)`.
+- **Biometric chat lock.** Add `androidx.biometric:biometric:1.2.0-alpha05`. A per-app lock
+  (Settings → Privacy): when on, show `BiometricPrompt` on app resume before revealing content.
+  Store the on/off in a device pref; never store any secret. (Can't be tested on CI — needs a
+  device with a fingerprint.)
+- **Scheduled messages.** Long-press the send button → pick a time. Persist the pending message
+  locally and use `WorkManager` to fire at the time, then send through `ChatOutbox`. Show a
+  "Scheduled" area in the chat.
+- **Saved / Message yourself.** A local notes space (or a self-conversation) for text, links and
+  files sent to future-you. Reachable from the chats overflow menu.
+- **Add by QR code.** Add `com.journeyapps:zxing-android-embedded` (or ML Kit barcode). Show a QR
+  of the user's username/id on their profile, and a scanner that opens the scanned contact.
+- **View-once photos.** A toggle on the image picker; mark the media view-once; after it's opened
+  once, replace it with a "Opened" state. **[needs backend]** for true enforcement across devices.
+
+### Delight
+- Stickers + custom packs, GIF search (needs a provider key — Tenor/Giphy), bigger animated
+  reactions, a photo editor (crop/draw/text/blur) before sending, instant round video messages.
+
+### Needs the CommonGround backend
+- **Channels / broadcast** (follow a business/church/school one-to-many).
+- **Money in chat** (M-Pesa / Tigo Pesa / Airtel Money): send/request in a conversation, receipt
+  bubble, split. Integrate a provider API server-side.
+- **Voice-note transcription** (unless done fully on-device), **group video on an SFU**
+  (LiveKit/mediasoup), **call links**.

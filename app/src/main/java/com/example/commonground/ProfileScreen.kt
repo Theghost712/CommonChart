@@ -95,6 +95,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.example.commonground.data.local.TextSizeStore
 import com.example.commonground.data.local.NotificationPreviewStore
+import com.example.commonground.data.local.DataSaverStore
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Campaign
@@ -409,12 +410,26 @@ private fun SettingsStoragePage(onBack: () -> Unit) {
     var sizeBytes by remember { mutableLongStateOf(-1L) }
     var notice by remember { mutableStateOf("") }
     var clearing by remember { mutableStateOf(false) }
+    var dataSaver by remember { mutableStateOf(DataSaverStore.enabled(context)) }
 
     LaunchedEffect(notice) {
         sizeBytes = withContext(Dispatchers.IO) { dirSize(context.cacheDir) }
     }
 
     SettingsSubPage(title = t(R.string.settings_storage), onBack = onBack) {
+        SettingsGroup {
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                SettingsToggle(
+                    title = t(R.string.data_saver_title),
+                    subtitle = t(R.string.data_saver_desc),
+                    checked = dataSaver,
+                    enabled = true
+                ) { on ->
+                    dataSaver = on
+                    DataSaverStore.setEnabled(context, on)
+                }
+            }
+        }
         SettingsGroup {
             Column(modifier = Modifier.padding(16.dp)) {
                 Text(t(R.string.storage_app_cache), color = appInk, fontWeight = FontWeight.SemiBold)

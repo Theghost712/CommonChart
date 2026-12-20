@@ -728,4 +728,7 @@
     <string name="scan_title">Elekeza kamera kwenye msimbo wa mwaliko</string>
     <string name="scan_need_camera">Kamera inahitajika kusoma msimbo wa mwaliko.</string>
     <string name="scan_allow">Ruhusu kamera</string>
+    <string name="data_saver_title">Tumia data kidogo</string>
+    <string name="data_saver_desc">Picha hazitapakuliwa zenyewe ukitumia data ya simu. Gusa picha ili kuipakua. Kwenye Wi-Fi hupakuliwa daima.</string>
+    <string name="tap_to_load_photo">Gusa kupakua picha</string>
 </resources>
