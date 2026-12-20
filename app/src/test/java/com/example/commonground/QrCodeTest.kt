@@ -1,6 +1,7 @@
 package com.example.commonground
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -19,5 +20,24 @@ class QrCodeTest {
         // A real QR code is a mix: neither blank nor solid.
         val dark = modules.count { it }.toDouble() / modules.size
         assertTrue("dark fraction $dark", dark in 0.2..0.7)
+    }
+}
+
+/** The scanner reads the code back from camera-style grey pixels. */
+class QrDecodeTest {
+
+    @Test fun decodesAnInviteFromPixels() {
+        val text = "https://commonground.example/join/INVITE123"
+        val side = 300
+        val modules = qrModules(text, side)
+        val luminance = ByteArray(side * side) { i -> if (modules[i]) 0 else 0xFF.toByte() }
+        val reader = newQrReader()
+        assertEquals(text, decodeLuminance(reader, luminance, side, side))
+    }
+
+    @Test fun aBlankFrameHasNoCode() {
+        val side = 200
+        val blank = ByteArray(side * side) { 0xFF.toByte() }
+        assertNull(decodeLuminance(newQrReader(), blank, side, side))
     }
 }

@@ -109,15 +109,16 @@ private fun CameraPreview(onCode: (String) -> Unit) {
     AndroidView(
         modifier = Modifier.fillMaxSize(),
         factory = { ctx ->
-            val previewView = PreviewView(ctx)
+            // TextureView, not SurfaceView: the dialog paints over a SurfaceView and would hide the camera.
+            val previewView = PreviewView(ctx).apply {
+                implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+            }
             val future = ProcessCameraProvider.getInstance(ctx)
             future.addListener({
                 val provider = future.get()
                 providerHolder[0] = provider
                 val preview = Preview.Builder().build().also { it.surfaceProvider = previewView.surfaceProvider }
-                val reader = MultiFormatReader().apply {
-                    setHints(mapOf(DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE)))
-                }
+                val reader = newQrReader()
                 val found = AtomicBoolean(false)
                 val analysis = ImageAnalysis.Builder()
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
@@ -155,6 +156,16 @@ internal fun decodeQr(reader: MultiFormatReader, image: ImageProxy): String? {
         buffer.position(y * plane.rowStride)
         buffer.get(luminance, y * width, width)
     }
+    return decodeLuminance(reader, luminance, width, height)
+}
+
+/** A reader that only looks for QR codes, which is all the invite scanner needs. */
+internal fun newQrReader(): MultiFormatReader = MultiFormatReader().apply {
+    setHints(mapOf(DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE)))
+}
+
+/** Decodes a QR code from a grey (luminance) image of [width] x [height] pixels, row by row. */
+internal fun decodeLuminance(reader: MultiFormatReader, luminance: ByteArray, width: Int, height: Int): String? {
     val source = PlanarYUVLuminanceSource(luminance, width, height, 0, 0, width, height, false)
     return try {
         reader.decodeWithState(BinaryBitmap(HybridBinarizer(source))).text
