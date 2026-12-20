@@ -1,5 +1,13 @@
 package com.example.commonground
 
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Icon
@@ -1777,9 +1785,45 @@ private fun MessageBubble(
     var viewingPhoto by remember { mutableStateOf(false) }
     var viewingVideo by remember { mutableStateOf(false) }
     val sealed = message.decrypted
+    // Swipe right to reply (WhatsApp-style): the row follows the finger, and past the threshold it replies.
+    var swipeX by remember(message.id) { mutableFloatStateOf(0f) }
+    val replyThreshold = with(LocalDensity.current) { 64.dp.toPx() }
+    val swipeEnabled = !selectionMode && !message.isDeleted
     Box {
+        if (swipeX > 2f) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.Reply,
+                contentDescription = t(R.string.reply),
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = 12.dp)
+                    .alpha((swipeX / replyThreshold).coerceIn(0f, 1f))
+            )
+        }
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .offset { IntOffset(swipeX.roundToInt(), 0) }
+                .then(
+                    if (swipeEnabled) {
+                        Modifier.pointerInput(message.id) {
+                            detectHorizontalDragGestures(
+                                onDragEnd = {
+                                    if (swipeX >= replyThreshold) onReply(message)
+                                    swipeX = 0f
+                                },
+                                onDragCancel = { swipeX = 0f },
+                                onHorizontalDrag = { change, amount ->
+                                    change.consume()
+                                    swipeX = (swipeX + amount).coerceIn(0f, replyThreshold * 1.3f)
+                                }
+                            )
+                        }
+                    } else {
+                        Modifier
+                    }
+                ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start
         ) {
