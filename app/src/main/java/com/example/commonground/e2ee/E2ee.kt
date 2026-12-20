@@ -6,6 +6,7 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.Log
 import com.example.commonground.core.network.ApiClient
+import com.example.commonground.data.auth.SessionManager
 import com.example.commonground.data.remote.model.E2eeBackupUpload
 import com.example.commonground.data.remote.model.E2eeDeviceRequest
 import com.example.commonground.data.remote.model.E2eeKeyEnvelope
@@ -15,6 +16,13 @@ import com.google.crypto.tink.subtle.X25519
 import com.google.gson.Gson
 import com.google.gson.annotations.SerializedName
 import kotlinx.coroutines.CancellationException
+import com.example.commonground.data.remote.model.E2eeDevice
+import java.security.MessageDigest
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.security.KeyStore
@@ -38,7 +46,7 @@ import javax.crypto.spec.SecretKeySpec
  * - Secrets on the phone are sealed with a non-exportable Android Keystore key.
  * - The key backup is sealed with a key derived from the user's backup PIN (PBKDF2-HMAC-SHA256).
  *
- * Phase 1 covers text only. Media, polls, locations and shares are still sent without encryption.
+ * Text, photos, voice notes, files, locations, events and polls are all sent encrypted.
  */
 object E2ee {
 
@@ -52,6 +60,16 @@ object E2ee {
     private const val SALT_BYTES = 16
     private const val PBKDF2_ITERATIONS = 600_000
     const val MIN_PIN_LENGTH = 6
+
+    /** The backup secret (PIN or recovery key), sealed, kept so new chat keys are backed up automatically. */
+    private const val BACKUP_SECRET = "backup_secret"
+    private const val AUTO_BACKUP_DELAY_MS = 10_000L
+
+    /** New backups need a recovery key or a passphrase at least this long; old 6-character PINs still restore. */
+    const val MIN_NEW_SECRET_LENGTH = 10
+
+    /** Marks a v2 text message: a control character no keyboard can type, then the JSON payload. */
+    private const val TEXT_V2 = "\u0001"
     private val BLOB_AAD = "blob|v1".toByteArray(Charsets.UTF_8)
 
     private val secureRandom = SecureRandom()
@@ -108,6 +126,30 @@ object E2ee {
 
     fun hasLocalIdentity(): Boolean = prefs().contains("identity")
 
+    /**
+     * True when this phone holds an identity key it can actually open. A key copied from another
+     * phone (or left after the Keystore was reset) can't be opened: it is cleared here, so the
+     * app offers the key backup instead of failing silently later.
+     */
+    fun hasUsableIdentity(): Boolean {
+        val sealed = prefs().getString("identity", null) ?: return false
+        return try {
+            openLocal(sealed)
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "This phone's encryption keys can't be opened; clearing them", e)
+            wipeLocal()
+            false
+        }
+    }
+
+    /** Deletes every key and chat key on this phone (sign-out, or a different account signing in). */
+    @Synchronized
+    fun wipeLocal() {
+        keyCache.clear()
+        prefs().edit().clear().commit()
+    }
+
     @Synchronized
     private fun ensureIdentity(): ByteArray {
         prefs().getString("identity", null)?.let { return openLocal(it) }
@@ -121,6 +163,7 @@ object E2ee {
     private fun latestLocalEpoch(conversationId: Int): Int = prefs().getInt("latest_$conversationId", 0)
 
     private fun storeChatKey(conversationId: Int, epoch: Int, key: ByteArray) {
+        keyCache[chatKeyName(conversationId, epoch)] = key
         val index = prefs().getStringSet("chat_index", emptySet()).orEmpty().toMutableSet()
         index.add("$conversationId:$epoch")
         val editor = prefs().edit()
@@ -130,10 +173,19 @@ object E2ee {
             editor.putInt("latest_$conversationId", epoch)
         }
         editor.apply()
+        scheduleAutoBackup()
     }
 
-    private fun loadChatKey(conversationId: Int, epoch: Int): ByteArray? =
-        prefs().getString(chatKeyName(conversationId, epoch), null)?.let { openLocal(it) }
+    /** Opened chat keys, so showing a chat doesn't ask the Keystore once per message. */
+    private val keyCache = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
+
+    private fun loadChatKey(conversationId: Int, epoch: Int): ByteArray? {
+        val name = chatKeyName(conversationId, epoch)
+        keyCache[name]?.let { return it }
+        val key = prefs().getString(name, null)?.let { openLocal(it) } ?: return null
+        keyCache[name] = key
+        return key
+    }
 
     // ------------------------------------------------------------------ devices
 
@@ -218,7 +270,13 @@ object E2ee {
     private suspend fun distributeKey(conversationId: Int, epoch: Int, chatKey: ByteArray) {
         val devices = ApiClient.service.getConversationDevices(conversationId).body().orEmpty()
         if (devices.isEmpty()) return
-        val envelopes = devices.map {
+        noteDeviceSet(conversationId, devices)
+        // Only devices that haven't had this key yet (a re-registered device has a new public key).
+        val doneKey = "dist_${conversationId}_$epoch"
+        val done = prefs().getStringSet(doneKey, emptySet()).orEmpty()
+        val missing = devices.filter { "${it.id}:${it.publicKey}" !in done }
+        if (missing.isEmpty()) return
+        val envelopes = missing.map {
             E2eeKeyEnvelope(
                 deviceId = it.id,
                 epoch = epoch,
@@ -226,7 +284,111 @@ object E2ee {
             )
         }
         val response = ApiClient.service.uploadChatKeys(conversationId, E2eeKeyUpload(envelopes))
-        if (!response.isSuccessful) Log.w(TAG, "Chat key upload failed: HTTP ${response.code()}")
+        if (response.isSuccessful) {
+            prefs().edit().putStringSet(doneKey, done + missing.map { "${it.id}:${it.publicKey}" }).apply()
+        } else {
+            Log.w(TAG, "Chat key upload failed: HTTP ${response.code()}")
+        }
+    }
+
+    // ------------------------------------------------------------------ safety codes
+
+    /**
+     * A fingerprint of every device key in a chat. Both people in a direct chat compute the same
+     * value when the server shows them the same keys, so comparing the codes in person (or on a
+     * call) proves nobody was slipped in between.
+     */
+    private fun fingerprint(devices: List<E2eeDevice>): ByteArray {
+        val canonical = devices
+            .map { "${it.userId}:${it.publicKey}" }
+            .sorted()
+            .joinToString("\n", prefix = "cg-safety-v1\n")
+        return MessageDigest.getInstance("SHA-256").digest(canonical.toByteArray(Charsets.UTF_8))
+    }
+
+    /** 60 digits in 12 groups of 5, like Signal's safety numbers. */
+    private fun formatCode(digest: ByteArray): String {
+        val groups = ArrayList<String>(12)
+        for (chunk in 0 until 6) {
+            var value = 0L
+            for (i in 0 until 5) value = (value shl 8) or (digest[chunk * 5 + i].toLong() and 0xFF)
+            val ten = (value % 10_000_000_000L).toString().padStart(10, '0')
+            groups += ten.substring(0, 5)
+            groups += ten.substring(5)
+        }
+        return groups.joinToString(" ")
+    }
+
+    /** Remembers the chat's current device set and flags a change since last time. */
+    private fun noteDeviceSet(conversationId: Int, devices: List<E2eeDevice>) {
+        val current = b64(fingerprint(devices))
+        val seenKey = "seen_fp_$conversationId"
+        val previous = prefs().getString(seenKey, null)
+        val editor = prefs().edit().putString(seenKey, current)
+        if (previous != null && previous != current) editor.putBoolean("fp_changed_$conversationId", true)
+        editor.apply()
+    }
+
+    /** The chat's safety code from the server's current device list, or null when offline. */
+    suspend fun safetyCode(conversationId: Int): String? = try {
+        val devices = ApiClient.service.getConversationDevices(conversationId).body()
+        if (devices.isNullOrEmpty()) {
+            null
+        } else {
+            noteDeviceSet(conversationId, devices)
+            formatCode(fingerprint(devices))
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "Could not load devices for chat $conversationId", e)
+        null
+    }
+
+    /** True when the chat's devices changed since this phone last saw them (a new phone, or someone added). */
+    fun securityCodeChanged(conversationId: Int): Boolean = prefs().getBoolean("fp_changed_$conversationId", false)
+
+    /** The user compared the codes and they matched: remember this device set as verified. */
+    fun markVerified(conversationId: Int) {
+        val seen = prefs().getString("seen_fp_$conversationId", null) ?: return
+        prefs().edit()
+            .putString("verified_fp_$conversationId", seen)
+            .remove("fp_changed_$conversationId")
+            .apply()
+    }
+
+    /** The user has seen the change notice. */
+    fun acknowledgeSecurityChange(conversationId: Int) {
+        prefs().edit().remove("fp_changed_$conversationId").apply()
+    }
+
+    /** True when the current device set is the one the user verified. */
+    fun isVerified(conversationId: Int): Boolean {
+        val verified = prefs().getString("verified_fp_$conversationId", null) ?: return false
+        return verified == prefs().getString("seen_fp_$conversationId", null)
+    }
+
+    // ------------------------------------------------------------------ members leaving
+
+    /** Records who is in the chat now, so a later departure can be noticed. */
+    fun rememberMembers(conversationId: Int, memberIds: Set<Int>) {
+        prefs().edit().putStringSet("members_$conversationId", memberIds.map { it.toString() }.toSet()).apply()
+    }
+
+    /**
+     * Starts a new chat key when someone left the chat, so they can't read what comes next even if
+     * they kept the old key. Only the remaining member with the lowest user id does it, so two
+     * phones never create two different keys for the same epoch.
+     */
+    suspend fun rotateIfMembersLeft(conversationId: Int, memberIds: Set<Int>) {
+        if (memberIds.isEmpty()) return
+        val key = "members_$conversationId"
+        val previous = prefs().getStringSet(key, null)?.mapNotNull { it.toIntOrNull() }?.toSet()
+        rememberMembers(conversationId, memberIds)
+        if (previous == null || (previous - memberIds).isEmpty()) return
+        val me = SessionManager.currentUserId
+        if (me == 0 || me != memberIds.minOrNull()) return
+        startNewChatKey(conversationId)
     }
 
     private fun wrapAad(conversationId: Int, epoch: Int) = "wrap|$conversationId|$epoch".toByteArray(Charsets.UTF_8)
@@ -274,9 +436,38 @@ object E2ee {
         return b64(iv + cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8)))
     }
 
-    /** Seals a structured message payload with the chat key. */
+    /** Seals a structured message payload with the chat key, stamped with the sender and a message id. */
     fun sealPayload(conversationId: Int, epoch: Int, payload: SealedPayload): String =
-        encryptText(conversationId, epoch, gson.toJson(payload))
+        encryptText(conversationId, epoch, gson.toJson(stamp(payload)))
+
+    /**
+     * Seals a text message. New text messages are a payload too (marked by [TEXT_V2]), so they carry
+     * the sender, a message id and the message they reply to. Older text messages are plain text.
+     */
+    fun sealText(conversationId: Int, epoch: Int, text: String, replyTo: ReplyRef? = null): String =
+        encryptText(
+            conversationId,
+            epoch,
+            TEXT_V2 + gson.toJson(stamp(SealedPayload(type = "text", text = text, replyTo = replyTo)))
+        )
+
+    /** Opens a text message: a v2 payload, or a plain-text message from before v2 (payload is null then). */
+    fun openText(conversationId: Int, epoch: Int, sealed: String): Pair<String, SealedPayload?>? {
+        val plain = decryptText(conversationId, epoch, sealed) ?: return null
+        if (!plain.startsWith(TEXT_V2)) return plain to null
+        return try {
+            val payload = gson.fromJson(plain.substring(TEXT_V2.length), SealedPayload::class.java)
+            if (payload == null) null else payload.text to payload
+        } catch (e: Exception) {
+            Log.w(TAG, "Unreadable text payload in chat $conversationId", e)
+            null
+        }
+    }
+
+    private fun stamp(payload: SealedPayload): SealedPayload = payload.copy(
+        senderId = SessionManager.currentUserId,
+        mid = payload.mid.ifBlank { UUID.randomUUID().toString() }
+    )
 
     /** Opens a sealed payload, or returns null if it can't be read on this phone. */
     fun openPayload(conversationId: Int, epoch: Int, sealed: String): SealedPayload? =
@@ -375,6 +566,10 @@ object E2ee {
         }
         return try {
             val response = ApiClient.service.putKeyBackup(E2eeBackupUpload(b64(salt), PBKDF2_ITERATIONS, blob))
+            if (response.isSuccessful) {
+                // Kept sealed on this phone, so chats started later are added to the backup by themselves.
+                prefs().edit().putString(BACKUP_SECRET, sealLocal(pin.toByteArray(Charsets.UTF_8))).apply()
+            }
             response.isSuccessful
         } catch (e: CancellationException) {
             throw e
@@ -383,6 +578,56 @@ object E2ee {
             false
         }
     }
+
+    /** True when this phone keeps its key backup up to date by itself. */
+    fun hasAutoBackup(): Boolean = prefs().contains(BACKUP_SECRET)
+
+    private val backupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var backupJob: Job? = null
+
+    /** Updates the server backup a little after new chat keys arrive (several keys, one upload). */
+    private fun scheduleAutoBackup() {
+        if (!prefs().contains(BACKUP_SECRET)) return
+        synchronized(this) {
+            backupJob?.cancel()
+            backupJob = backupScope.launch {
+                delay(AUTO_BACKUP_DELAY_MS)
+                val secret = prefs().getString(BACKUP_SECRET, null)?.let {
+                    try {
+                        String(openLocal(it), Charsets.UTF_8)
+                    } catch (e: Exception) {
+                        null
+                    }
+                } ?: return@launch
+                if (!createBackup(secret)) Log.w(TAG, "Automatic key backup failed; it is tried again with the next key")
+            }
+        }
+    }
+
+    /**
+     * A new recovery key: 32 random bytes written as 52 letters and digits in groups of 4.
+     * It is far stronger than a PIN; the user writes it down or saves it in a password manager.
+     */
+    fun newRecoveryKey(): String {
+        val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        val bytes = random(32)
+        val out = StringBuilder()
+        var buffer = 0
+        var bits = 0
+        for (byte in bytes) {
+            buffer = (buffer shl 8) or (byte.toInt() and 0xFF)
+            bits += 8
+            while (bits >= 5) {
+                out.append(alphabet[(buffer shr (bits - 5)) and 31])
+                bits -= 5
+            }
+        }
+        if (bits > 0) out.append(alphabet[(buffer shl (5 - bits)) and 31])
+        return out.chunked(4).joinToString("-")
+    }
+
+    /** How a recovery key is compared: capitals, no spaces or dashes. */
+    fun normaliseRecoveryKey(text: String): String = text.uppercase().filter { it.isLetterOrDigit() }
 
     /** Restores the identity and chat keys from the server backup. A wrong PIN is reported, not guessed around. */
     suspend fun restoreBackup(pin: String): RestoreResult {
@@ -395,7 +640,31 @@ object E2ee {
             return RestoreResult.FAILED
         } ?: return RestoreResult.NO_BACKUP
 
-        val bundle = withContext(Dispatchers.Default) {
+        val candidates = listOf(pin, normaliseRecoveryKey(pin).chunked(4).joinToString("-")).distinct()
+        var bundle: BackupBundle? = null
+        var usedSecret = pin
+        for (candidate in candidates) {
+            bundle = openBackup(backup, candidate)
+            if (bundle != null) {
+                usedSecret = candidate
+                break
+            }
+        }
+        val opened = bundle ?: return RestoreResult.WRONG_PIN
+
+        if (opened.identity.isBlank() || opened.deviceId.isBlank()) return RestoreResult.FAILED
+        prefs().edit()
+            .putString("device_id", opened.deviceId)
+            .putString("identity", sealLocal(unb64(opened.identity)))
+            .putString(BACKUP_SECRET, sealLocal(usedSecret.toByteArray(Charsets.UTF_8)))
+            .apply()
+        opened.keys.forEach { storeChatKey(it.conversationId, it.epoch, unb64(it.key)) }
+        registerDevice()
+        return RestoreResult.RESTORED
+    }
+
+    private suspend fun openBackup(backup: com.example.commonground.data.remote.model.E2eeBackup, pin: String): BackupBundle? {
+        return withContext(Dispatchers.Default) {
             try {
                 val raw = unb64(backup.blob)
                 val kek = pbkdf2(pin, unb64(backup.salt), backup.iterations)
@@ -409,16 +678,7 @@ object E2ee {
                 Log.w(TAG, "Key backup could not be read", e)
                 null
             }
-        } ?: return RestoreResult.WRONG_PIN
-
-        if (bundle.identity.isBlank() || bundle.deviceId.isBlank()) return RestoreResult.FAILED
-        prefs().edit()
-            .putString("device_id", bundle.deviceId)
-            .putString("identity", sealLocal(unb64(bundle.identity)))
-            .apply()
-        bundle.keys.forEach { storeChatKey(it.conversationId, it.epoch, unb64(it.key)) }
-        registerDevice()
-        return RestoreResult.RESTORED
+        }
     }
 
     /** PBKDF2-HMAC-SHA256 for one 32-byte block. */

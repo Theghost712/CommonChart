@@ -70,13 +70,15 @@ private val ToolMuted: Color @Composable get() = appMuted
 private val ToolCard: Color @Composable get() = appTint
 
 /** Items in the ⋮ menu at the top right of Messages, in display order. */
-enum class MessagesMenuAction { NEW_GROUP, BROADCAST, LINKED_DEVICES, STARRED, READ_ALL, EVENTS, SETTINGS }
+enum class MessagesMenuAction { NEW_GROUP, JOIN_GROUP, SCAN_QR, BROADCAST, LINKED_DEVICES, STARRED, READ_ALL, EVENTS, SETTINGS }
 
 /** Full-screen tools opened from the ⋮ menu. */
 enum class MessagesTool { NEW_GROUP, BROADCAST, LINKED_DEVICES, STARRED, EVENTS }
 
 private fun menuLabel(action: MessagesMenuAction): String = when (action) {
     MessagesMenuAction.NEW_GROUP -> t(R.string.menu_new_group)
+    MessagesMenuAction.JOIN_GROUP -> t(R.string.menu_join_group)
+    MessagesMenuAction.SCAN_QR -> t(R.string.menu_scan_qr)
     MessagesMenuAction.BROADCAST -> t(R.string.menu_broadcast)
     MessagesMenuAction.LINKED_DEVICES -> t(R.string.menu_linked_devices)
     MessagesMenuAction.STARRED -> t(R.string.menu_starred)
@@ -254,7 +256,7 @@ private suspend fun sendBroadcastTo(userId: Int, text: String): Boolean = try {
     val conversation = ApiClient.service.startDirectConversation(StartDirectRequest(userId)).body()
         ?: return false
     val epoch = E2ee.prepareChat(conversation.id) ?: return false
-    val ciphertext = E2ee.encryptText(conversation.id, epoch, text)
+    val ciphertext = E2ee.sealText(conversation.id, epoch, text)
     ApiClient.service.sendMessage(
         conversation.id,
         SendMessageRequest(body = "", encrypted = true, ciphertext = ciphertext, keyEpoch = epoch)
@@ -373,7 +375,7 @@ fun LinkedDevicesScreen(onBack: () -> Unit) {
                                 fontWeight = FontWeight.Bold,
                                 color = ToolDark
                             )
-                            Text("ID ${device.deviceId.take(8)}…", color = ToolMuted, fontSize = 12.sp)
+                            Text(t(R.string.device_id_label, device.deviceId.take(8)), color = ToolMuted, fontSize = 12.sp)
                         }
                         if (!isThis) {
                             OutlinedButton(onClick = { toUnlink = device }) {

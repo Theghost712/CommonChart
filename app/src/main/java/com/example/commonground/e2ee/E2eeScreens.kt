@@ -5,6 +5,17 @@ import com.example.commonground.i18n.Strings.t
 
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Checkbox
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -48,10 +59,10 @@ fun E2eeRestoreDialog(onFinished: () -> Unit) {
                 OutlinedTextField(
                     value = pin,
                     onValueChange = { pin = it },
-                    label = { Text(t(R.string.backup_pin)) },
+                    label = { Text(t(R.string.restore_secret_label)) },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     modifier = Modifier.fillMaxWidth()
                 )
                 if (error.isNotBlank()) {
@@ -91,10 +102,19 @@ fun E2eeRestoreDialog(onFinished: () -> Unit) {
     )
 }
 
-/** Sets or replaces the backup PIN and uploads the current keys. */
+/**
+ * Sets or replaces the key backup. A generated recovery key is offered first (much stronger than a
+ * PIN); a passphrase of at least [E2ee.MIN_NEW_SECRET_LENGTH] characters is the alternative.
+ * After saving, the backup updates by itself when new chat keys arrive.
+ */
 @Composable
 fun E2eeBackupDialog(onDismiss: () -> Unit, onSaved: () -> Unit) {
     val scope = rememberCoroutineScope()
+    val clipboard = LocalClipboardManager.current
+    val recoveryKey = remember { E2ee.newRecoveryKey() }
+    var useRecoveryKey by remember { mutableStateOf(true) }
+    var keySaved by remember { mutableStateOf(false) }
+    var copied by remember { mutableStateOf(false) }
     var pin by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -104,28 +124,56 @@ fun E2eeBackupDialog(onDismiss: () -> Unit, onSaved: () -> Unit) {
         onDismissRequest = { if (!busy) onDismiss() },
         title = { Text(t(R.string.backup_keys_title)) },
         text = {
-            Column {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                 Text(t(R.string.backup_keys_body))
                 Spacer(Modifier.height(12.dp))
-                OutlinedTextField(
-                    value = pin,
-                    onValueChange = { pin = it },
-                    label = { Text(t(R.string.backup_pin_min, E2ee.MIN_PIN_LENGTH)) },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = confirm,
-                    onValueChange = { confirm = it },
-                    label = { Text(t(R.string.confirm_pin)) },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                    modifier = Modifier.fillMaxWidth()
-                )
+                if (useRecoveryKey) {
+                    Text(t(R.string.backup_recovery_key_body))
+                    Spacer(Modifier.height(10.dp))
+                    SelectionContainer {
+                        Text(
+                            text = recoveryKey,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    TextButton(onClick = {
+                        clipboard.setText(AnnotatedString(recoveryKey))
+                        copied = true
+                    }) { Text(if (copied) t(R.string.copied) else t(R.string.copy_button)) }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = keySaved, onCheckedChange = { keySaved = it })
+                        Text(t(R.string.backup_recovery_key_saved))
+                    }
+                    TextButton(enabled = !busy, onClick = {
+                        useRecoveryKey = false
+                        error = ""
+                    }) { Text(t(R.string.backup_use_passphrase)) }
+                } else {
+                    OutlinedTextField(
+                        value = pin,
+                        onValueChange = { pin = it },
+                        label = { Text(t(R.string.backup_passphrase_min, E2ee.MIN_NEW_SECRET_LENGTH)) },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = confirm,
+                        onValueChange = { confirm = it },
+                        label = { Text(t(R.string.backup_confirm_passphrase)) },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    TextButton(enabled = !busy, onClick = {
+                        useRecoveryKey = true
+                        error = ""
+                    }) { Text(t(R.string.backup_use_recovery_key)) }
+                }
                 if (error.isNotBlank()) {
                     Spacer(Modifier.height(8.dp))
                     Text(error, color = MaterialTheme.colorScheme.error)
@@ -134,14 +182,15 @@ fun E2eeBackupDialog(onDismiss: () -> Unit, onSaved: () -> Unit) {
         },
         confirmButton = {
             Button(
-                enabled = !busy && pin.length >= E2ee.MIN_PIN_LENGTH,
+                enabled = !busy && (if (useRecoveryKey) keySaved else pin.length >= E2ee.MIN_NEW_SECRET_LENGTH),
                 onClick = {
+                    val secret = if (useRecoveryKey) recoveryKey else pin
                     when {
-                        pin != confirm -> error = t(R.string.pins_mismatch)
+                        !useRecoveryKey && pin != confirm -> error = t(R.string.pins_mismatch)
                         else -> scope.launch {
                             busy = true
                             error = ""
-                            val saved = E2ee.createBackup(pin)
+                            val saved = E2ee.createBackup(secret)
                             busy = false
                             if (saved) onSaved() else error = t(R.string.backup_failed)
                         }
@@ -151,6 +200,71 @@ fun E2eeBackupDialog(onDismiss: () -> Unit, onSaved: () -> Unit) {
         },
         dismissButton = {
             TextButton(enabled = !busy, onClick = onDismiss) { Text(t(R.string.cancel)) }
+        }
+    )
+}
+
+/**
+ * The security code of a chat: 60 digits both people compare. Matching codes prove the server
+ * didn't add a device to read the chat. "Mark as verified" remembers this set of devices.
+ */
+@Composable
+fun SafetyCodeDialog(conversationId: Int, name: String, onDismiss: () -> Unit) {
+    var code by remember { mutableStateOf<String?>(null) }
+    var loaded by remember { mutableStateOf(false) }
+    var verified by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(conversationId) {
+        code = E2ee.safetyCode(conversationId)
+        verified = E2ee.isVerified(conversationId)
+        E2ee.acknowledgeSecurityChange(conversationId)
+        loaded = true
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(t(R.string.safety_code_title)) },
+        text = {
+            Column {
+                val current = code
+                when {
+                    !loaded -> Text(t(R.string.loading))
+                    current == null -> Text(t(R.string.safety_code_unavailable))
+                    else -> {
+                        Text(t(R.string.safety_code_body, name))
+                        Spacer(Modifier.height(12.dp))
+                        SelectionContainer {
+                            Text(
+                                text = current.chunked(18).joinToString("\n"),
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        if (verified) {
+                            Spacer(Modifier.height(10.dp))
+                            Text(t(R.string.safety_code_verified), color = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (loaded && code != null && !verified) {
+                TextButton(onClick = {
+                    scope.launch {
+                        E2ee.markVerified(conversationId)
+                        verified = true
+                    }
+                }) { Text(t(R.string.safety_code_mark_verified)) }
+            } else {
+                TextButton(onClick = onDismiss) { Text(t(R.string.close)) }
+            }
+        },
+        dismissButton = {
+            if (loaded && code != null && !verified) {
+                TextButton(onClick = onDismiss) { Text(t(R.string.close)) }
+            }
         }
     )
 }

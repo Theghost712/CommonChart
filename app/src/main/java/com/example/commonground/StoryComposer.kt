@@ -1,5 +1,6 @@
 package com.example.commonground
 
+import com.example.commonground.data.local.StoryAudienceStore
 import android.Manifest
 import android.content.ContentUris
 import android.content.Context
@@ -519,7 +520,7 @@ fun StoryComposer(startAsText: Boolean = false, onDismiss: () -> Unit, onPosted:
     var font by remember { mutableStateOf("sans") }
     var showFonts by remember { mutableStateOf(false) }
     var showColours by remember { mutableStateOf(false) }
-    var audience by remember { mutableStateOf("followers") }
+    var audience by remember { mutableStateOf(StoryAudienceStore.load(context)) }
     var namedPeople by remember { mutableStateOf<List<PersonSearchItem>>(emptyList()) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
@@ -567,21 +568,17 @@ fun StoryComposer(startAsText: Boolean = false, onDismiss: () -> Unit, onPosted:
         error = ""
         scope.launch {
             try {
-                val plain = "text/plain".toMediaType()
-                val typeValue: String
-                var filePart: MultipartBody.Part? = null
+                var typeValue = "text"
+                var fileBytes: ByteArray? = null
+                var mime = ""
                 var durationValue = 0
                 var fileName = "story"
                 var titleValue = ""
-                if (step == ComposerStep.TEXT) {
-                    typeValue = "text"
-                } else {
+                if (step != ComposerStep.TEXT) {
                     val chosen = media ?: return@launch
-                    val bytes: ByteArray
-                    val mime: String
                     if (chosen.isAudio) {
                         typeValue = "audio"
-                        bytes = withContext(Dispatchers.IO) { context.contentResolver.openInputStream(chosen.uri)?.use { it.readBytes() } } ?: run {
+                        fileBytes = withContext(Dispatchers.IO) { context.contentResolver.openInputStream(chosen.uri)?.use { it.readBytes() } } ?: run {
                             error = t(R.string.story_post_failed)
                             return@launch
                         }
@@ -591,7 +588,7 @@ fun StoryComposer(startAsText: Boolean = false, onDismiss: () -> Unit, onPosted:
                         titleValue = chosen.title
                     } else if (chosen.isVideo) {
                         typeValue = "video"
-                        bytes = withContext(Dispatchers.IO) { context.contentResolver.openInputStream(chosen.uri)?.use { it.readBytes() } } ?: run {
+                        fileBytes = withContext(Dispatchers.IO) { context.contentResolver.openInputStream(chosen.uri)?.use { it.readBytes() } } ?: run {
                             error = t(R.string.story_post_failed)
                             return@launch
                         }
@@ -599,7 +596,7 @@ fun StoryComposer(startAsText: Boolean = false, onDismiss: () -> Unit, onPosted:
                         durationValue = chosen.durationMs
                     } else {
                         typeValue = "image"
-                        bytes = withContext(Dispatchers.IO) {
+                        fileBytes = withContext(Dispatchers.IO) {
                             chosen.file?.readBytes() ?: uploadJpeg(context, chosen.uri)
                         } ?: run {
                             error = t(R.string.story_post_failed)
@@ -607,11 +604,6 @@ fun StoryComposer(startAsText: Boolean = false, onDismiss: () -> Unit, onPosted:
                         }
                         mime = "image/jpeg"
                     }
-                    filePart = MultipartBody.Part.createFormData(
-                        name = "file",
-                        filename = fileName,
-                        body = bytes.toRequestBody(mime.toMediaType())
-                    )
                 }
                 val body = if (step == ComposerStep.TEXT) text.trim() else caption.trim()
                 val named = audience == "except" || audience == "only"
@@ -619,22 +611,26 @@ fun StoryComposer(startAsText: Boolean = false, onDismiss: () -> Unit, onPosted:
                     error = t(R.string.story_choose_people)
                     return@launch
                 }
-                val response = ApiClient.service.createStory(
-                    mediaType = typeValue.toRequestBody(plain),
-                    text = body.toRequestBody(plain),
-                    background = background.toRequestBody(plain),
-                    audience = audience.toRequestBody(plain),
-                    audienceUserIds = if (named) namedPeople.joinToString(",") { it.id.toString() }.toRequestBody(plain) else null,
-                    font = font.toRequestBody(plain),
-                    durationMs = if (durationValue > 0) durationValue.toString().toRequestBody(plain) else null,
-                    title = titleValue.toRequestBody(plain),
-                    file = filePart
+                // The post goes to a background worker, so it finishes even if the user leaves now.
+                StoryUpload.enqueue(
+                    context,
+                    StoryUpload.Post(
+                        mediaType = typeValue,
+                        text = body,
+                        background = background,
+                        audience = audience,
+                        audienceUserIds = if (named) namedPeople.joinToString(",") { it.id.toString() } else null,
+                        font = font,
+                        durationMs = if (durationValue > 0) durationValue else null,
+                        title = titleValue,
+                        fileBytes = fileBytes,
+                        fileName = fileName,
+                        mime = mime
+                    )
                 )
-                if (response.isSuccessful) {
-                    onPosted()
-                } else {
-                    error = t(R.string.story_post_failed)
-                }
+                // Only the safe audiences become the saved default: "only" and "except" need people picked each time.
+                if (!named) StoryAudienceStore.save(context, audience)
+                onPosted()
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {

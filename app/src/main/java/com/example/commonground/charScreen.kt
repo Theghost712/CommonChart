@@ -1,5 +1,13 @@
 package com.example.commonground
 
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Icon
@@ -22,6 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import com.example.commonground.data.remote.model.ReactionRequest
+import com.example.commonground.data.remote.model.MessageReactions
 import com.example.commonground.R
 import com.example.commonground.i18n.Strings.t
 
@@ -66,6 +75,9 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.graphics.Color
+import com.example.commonground.ui.theme.appIsDark
+import com.example.commonground.ui.theme.DarkReadTick
+import com.example.commonground.ui.theme.LightReadTick
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -83,6 +95,10 @@ import com.example.commonground.e2ee.EncryptedFileBubble
 import com.example.commonground.e2ee.EncryptedPhotoBubble
 import com.example.commonground.e2ee.EncryptedVoiceBubble
 import com.example.commonground.e2ee.SealedPayload
+import com.example.commonground.e2ee.ReplyRef
+import com.example.commonground.data.local.ChatOutbox
+import com.example.commonground.data.remote.model.RemoveMemberRequest
+import com.example.commonground.core.AppVisibility
 import com.example.commonground.e2ee.preparePhotoForChat
 import com.example.commonground.e2ee.uploadEncryptedMedia
 import com.example.commonground.e2ee.withPollState
@@ -118,7 +134,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 
 private const val TAG = "ChatScreen"
-private const val RECONNECT_DELAY_MS = 3_000L
 
 // Outcomes after which retrying cannot help, so the live connection stops:
 // - 4401 / 4403: the consumer closed the socket (not signed in / not a member).
@@ -155,7 +170,7 @@ private fun RecordingIndicator(elapsedMs: Long, willCancel: Boolean, locked: Boo
             text = when {
                 locked -> t(R.string.recording_locked)
                 willCancel -> t(R.string.release_to_cancel)
-                else -> "◀ Slide to cancel · ▲ Lock"
+                else -> t(R.string.slide_to_cancel_lock)
             },
             color = if (willCancel) MaterialTheme.colorScheme.error
             else MaterialTheme.colorScheme.onSurfaceVariant
@@ -185,6 +200,19 @@ fun ChatScreen(
     var chatSearch by remember { mutableStateOf("") }
     var showMedia by remember { mutableStateOf(false) }
     var showContact by remember { mutableStateOf(false) }
+    // A direct chat's devices changed since last time (a new phone): offer to verify the security code.
+    var securityChanged by remember { mutableStateOf(false) }
+    var showSafetyCode by remember { mutableStateOf(false) }
+    if (showSafetyCode) {
+        com.example.commonground.e2ee.SafetyCodeDialog(
+            conversationId = conversationId,
+            name = contactName,
+            onDismiss = {
+                showSafetyCode = false
+                securityChanged = E2ee.securityCodeChanged(conversationId)
+            }
+        )
+    }
     var muted by remember { mutableStateOf(com.example.commonground.data.local.MuteStore.isMuted(chatContext, conversationId)) }
     if (showContact) {
         ContactCardDialog(conversationId = conversationId, fallbackName = contactName, onDismiss = { showContact = false })
@@ -195,14 +223,27 @@ fun ChatScreen(
     infoMessage?.let { message ->
         MessageInfoDialog(message = message, onDismiss = { infoMessage = null })
     }
+    val forwardScope = rememberCoroutineScope()
     forwarding?.let { message ->
         ForwardDialog(
             currentId = conversationId,
             onDismiss = { forwarding = null },
             onPick = { target ->
-                ForwardDraft.set(target.id, ForwardDraft.textOf(message))
                 forwarding = null
-                onOpenConversation(target.id, target.displayTitle.ifBlank { target.title.orEmpty() })
+                if (MediaForward.canForward(message)) {
+                    // Media is sent to the chosen chat straight away; the user stays here.
+                    forwardScope.launch {
+                        val sent = MediaForward.forward(message, target.id)
+                        android.widget.Toast.makeText(
+                            chatContext,
+                            t(if (sent) R.string.forward_media_done else R.string.forward_media_failed),
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                } else {
+                    ForwardDraft.set(target.id, ForwardDraft.textOf(message))
+                    onOpenConversation(target.id, target.displayTitle.ifBlank { target.title.orEmpty() })
+                }
             }
         )
     }
@@ -233,7 +274,7 @@ fun ChatScreen(
     val roomImage = rememberRoomImage(roomStyle.imageUri)
     val roomContent = roomContentColor(roomStyle, hasImage = roomImage != null)
     // Message box and send button, as the user styled them for this chat.
-    val composerBox = roomStyle.boxColor?.let { Color(it) } ?: Color.White
+    val composerBox = roomStyle.boxColor?.let { Color(it) } ?: if (appIsDark()) com.example.commonground.ui.theme.DarkSurface else Color.White
     val composerShape = composerBoxShape(roomStyle.boxShape)
     val sendColor = roomStyle.sendColor?.let { Color(it) } ?: MaterialTheme.colorScheme.primary
     val sendShape = sendButtonShape(roomStyle.sendShape)
@@ -251,6 +292,20 @@ fun ChatScreen(
     val voiceRecorder = remember { VoiceRecorder(context) }
 
     var typingUser by remember { mutableStateOf<String?>(null) }
+    // Fraction (0..1) of a photo, file or voice note going up; null when nothing is uploading.
+    var uploadProgress by remember { mutableStateOf<Float?>(null) }
+    // Messages arrived while the app was in the background: marked read once it is on screen again.
+    var pendingRead by remember { mutableStateOf(false) }
+    // Text messages still on their way to the server (shown with a clock, or "not sent").
+    val outbox by ChatOutbox.items.collectAsState()
+    val pendingHere = outbox.filter { it.conversationId == conversationId }
+    val appVisible by AppVisibility.visible.collectAsState()
+    LaunchedEffect(appVisible, pendingRead) {
+        if (appVisible && pendingRead) {
+            pendingRead = false
+            markAsRead(conversationId)
+        }
+    }
     var liveSocket by remember { mutableStateOf<WebSocket?>(null) }
     var lastTypingSentAt by remember { mutableStateOf(0L) }
     val presenceMap by PresenceTracker.people.collectAsState()
@@ -277,9 +332,15 @@ fun ChatScreen(
     fun addMessage(newMessage: MessageItem) {
         if (messages.none { it.id == newMessage.id }) {
             val revealed = revealMessage(conversationId, newMessage)
-            messages = messages + revealed
-            MessageLocalStore.appendMessage(context, conversationId, revealed)
+            messages = withoutReplays(messages + revealed)
+            // Stored as the server sent it: encrypted text is never written to disk opened.
+            MessageLocalStore.appendMessage(context, conversationId, newMessage)
         }
+    }
+
+    // A message that finished sending from the outbox is shown straight away.
+    LaunchedEffect(conversationId) {
+        ChatOutbox.sent.collect { sent -> if (sent.conversation == conversationId) addMessage(sent) }
     }
 
     /** Runs one send: shows the busy state, adds the message the server returns, reports failures. */
@@ -319,7 +380,12 @@ fun ChatScreen(
             runSend(t(R.string.failed_send)) {
                 val (blob, key) = E2ee.encryptBlob(bytes)
                 val sealed = E2ee.sealPayload(conversationId, epoch, payload.copy(key = key))
-                uploadEncryptedMedia(conversationId, kind, sealed, epoch, blob)
+                uploadProgress = 0f
+                try {
+                    uploadEncryptedMedia(conversationId, kind, sealed, epoch, blob) { uploadProgress = it }
+                } finally {
+                    uploadProgress = null
+                }
             }
         }
     }
@@ -354,6 +420,35 @@ fun ChatScreen(
                 }
             }
         }
+    }
+
+    // A video chosen to send: the trim dialog asks which part, then it is re-encoded and sent.
+    var pendingVideo by remember { mutableStateOf<Pair<Uri, Long>?>(null) }
+    val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                val length = withContext(Dispatchers.IO) { chatVideoLengthMs(context, uri) }
+                if (length <= 0L) errorMessage = t(R.string.video_failed) else pendingVideo = uri to length
+            }
+        }
+    }
+    pendingVideo?.let { (uri, length) ->
+        VideoTrimDialog(
+            durationMs = length,
+            onDismiss = { pendingVideo = null },
+            onSend = { startMs, endMs ->
+                pendingVideo = null
+                scope.launch {
+                    val bytes = clipVideoForChat(context, uri, startMs, endMs, MAX_CHAT_FILE_BYTES.toLong()) { uploadProgress = it }
+                    uploadProgress = null
+                    if (bytes == null) {
+                        errorMessage = t(R.string.video_failed)
+                    } else {
+                        sendMedia("video", bytes, SealedPayload(type = "video", mime = "video/mp4", durationMs = (endMs - startMs).toInt()))
+                    }
+                }
+            }
+        )
     }
 
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
@@ -645,12 +740,20 @@ fun ChatScreen(
             listState.animateScrollToItem(messages.lastIndex)
         }
     }
+    LaunchedEffect(pendingHere.size) {
+        if (pendingHere.isNotEmpty()) {
+            // Wait for the list to lay out the new item, then show it.
+            delay(50)
+            val last = listState.layoutInfo.totalItemsCount - 1
+            if (last >= 0) listState.animateScrollToItem(last)
+        }
+    }
 
     // Load the history, and mark it read once it is on screen.
     LaunchedEffect(conversationId, loadAttempt) {
         val cached = MessageLocalStore.loadMessages(context, conversationId)
         if (cached.isNotEmpty()) {
-            messages = cached.map { revealMessage(conversationId, it) }
+            messages = withoutReplays(withContext(Dispatchers.Default) { cached.map { revealMessage(conversationId, it) } })
             isLoading = false
         } else {
             isLoading = true
@@ -662,13 +765,19 @@ fun ChatScreen(
             ApiClient.service.getConversation(conversationId).body()?.let {
                 canPost = it.canPost
                 conversationInfo = it
+                // Someone left the group: a new chat key keeps them out of what comes next.
+                if (it.conversationType == "group") {
+                    E2ee.rotateIfMembersLeft(conversationId, it.members.mapNotNull { member -> member.user?.id }.toSet())
+                }
             }
+            securityChanged = E2ee.securityCodeChanged(conversationId)
             val response = ApiClient.service.getMessages(conversationId)
             if (response.isSuccessful) {
-                val fetched = (response.body() ?: emptyList()).map { revealMessage(conversationId, it) }
-                messages = fetched
-                MessageLocalStore.saveMessages(context, conversationId, fetched)
-                markAsRead(conversationId)
+                // The server sends the newest messages; older ones this phone kept are merged in.
+                val merged = MessageLocalStore.mergeWithServer(cached, response.body() ?: emptyList())
+                messages = withoutReplays(withContext(Dispatchers.Default) { merged.map { revealMessage(conversationId, it) } })
+                MessageLocalStore.saveMessages(context, conversationId, merged)
+                if (AppVisibility.isVisible) markAsRead(conversationId) else pendingRead = true
             } else {
                 if (messages.isEmpty()) {
                     errorMessage = t(R.string.load_failed, response.code())
@@ -707,15 +816,29 @@ fun ChatScreen(
     // Keep a live connection open for as long as the screen is shown.
     LaunchedEffect(conversationId) {
         var typingClear: kotlinx.coroutines.Job? = null
+        // After a dropped connection, the history is fetched again so missed messages appear.
+        val dropped = java.util.concurrent.atomic.AtomicBoolean(false)
+        val backoff = com.example.commonground.core.network.Backoff()
         while (true) {
-            val closeCode = openLiveConnection(conversationId, onSocket = { liveSocket = it }) { event ->
+            val openedAt = System.currentTimeMillis()
+            val closeCode = openLiveConnection(
+                conversationId,
+                onSocket = { socket ->
+                    liveSocket = socket
+                    if (socket != null && dropped.getAndSet(false)) {
+                        loadAttempt++
+                        ChatOutbox.retryFailed(context, conversationId)
+                    }
+                }
+            ) { event ->
                 val incoming = event.message
                 if (event.type == "message.created" && incoming != null) {
                     launch {
                         // Our own sends are added straight away; the echo is skipped here.
                         addMessage(incoming)
                         if (incoming.senderUsername != currentUsername) {
-                            markAsRead(conversationId)
+                            // Only mark read while the user can see the chat.
+                            if (AppVisibility.isVisible) markAsRead(conversationId) else pendingRead = true
                         }
                     }
                 } else if (event.type == "typing") {
@@ -742,6 +865,27 @@ fun ChatScreen(
                             if (ours && m.id in affected && (newStatus == "read" || m.status == "sent")) m.copy(status = newStatus) else m
                         }
                     }
+                } else if (event.type == "message.reactions") {
+                    // Someone reacted to a message: refresh the counts, keeping this viewer's own emoji.
+                    val messageId = event.messageId
+                    val fresh = event.reactions
+                    if (messageId != null && fresh != null) {
+                        launch {
+                            messages = messages.map {
+                                if (it.id == messageId) it.copy(reactions = MessageReactions(mine = it.reactions?.mine, counts = fresh.counts)) else it
+                            }
+                        }
+                    }
+                } else if (event.type == "message.deleted") {
+                    // Someone deleted a message for everyone: show it as deleted here too.
+                    val messageId = event.messageId
+                    if (messageId != null) {
+                        launch {
+                            messages = messages.map {
+                                if (it.id == messageId) it.copy(isDeleted = true, body = "", mediaUrl = null) else it
+                            }
+                        }
+                    }
                 } else if (event.type == "poll.updated") {
                     val messageId = event.messageId
                     val poll = event.poll
@@ -758,7 +902,8 @@ fun ChatScreen(
                 Log.w(TAG, "Live updates stopped for conversation $conversationId (close $closeCode)")
                 break
             }
-            delay(RECONNECT_DELAY_MS)
+            dropped.set(true)
+            delay(backoff.nextDelay(System.currentTimeMillis() - openedAt))
         }
     }
 
@@ -935,7 +1080,7 @@ fun ChatScreen(
                         }
                     }
 
-                    messages.isEmpty() -> Box(
+                    messages.isEmpty() && pendingHere.isEmpty() -> Box(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth(),
@@ -1004,6 +1149,29 @@ fun ChatScreen(
                                 }
                             )
                         }
+                        items(pendingHere, key = { "pending-" + it.localId }) { pending ->
+                            PendingBubble(
+                                pending = pending,
+                                onRetry = { ChatOutbox.retry(context, pending.localId) },
+                                onDiscard = { ChatOutbox.discard(pending.localId) }
+                            )
+                        }
+                    }
+                }
+
+                if (securityChanged && conversationInfo?.conversationType == "direct") {
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .clickable { showSafetyCode = true }
+                    ) {
+                        Text(
+                            text = t(R.string.security_code_changed_notice, contactName),
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(10.dp)
+                        )
                     }
                 }
 
@@ -1032,7 +1200,7 @@ fun ChatScreen(
                                     color = MaterialTheme.colorScheme.primary
                                 )
                                 Text(
-                                    text = replyingToMessage?.body ?: "",
+                                    text = replyingToMessage?.let { replyPreviewOf(it) } ?: "",
                                     style = MaterialTheme.typography.bodySmall,
                                     maxLines = 1
                                 )
@@ -1083,6 +1251,28 @@ fun ChatScreen(
                     }
                 }
 
+                uploadProgress?.let { progress ->
+                    androidx.compose.material3.LinearProgressIndicator(
+                        progress = { progress },
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
+                    )
+                }
+
+                // @mentions: while typing "@name" in a group, offer the members to tag.
+                if (canPost && isGroup) {
+                    val mentionQuery = activeMentionQuery(messageText)
+                    if (mentionQuery != null) {
+                        MentionSuggestions(
+                            candidates = mentionCandidates(
+                                conversationInfo?.members?.mapNotNull { it.user }.orEmpty(),
+                                currentUsername,
+                                mentionQuery
+                            ),
+                            onPick = { user -> messageText = insertMention(messageText, user.username) }
+                        )
+                    }
+                }
+
                 if (canPost) {
                 Row(
                     modifier = Modifier
@@ -1106,6 +1296,13 @@ fun ChatScreen(
                                 onClick = {
                                     showAttachMenu = false
                                     photoPicker.launch("image/*")
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(t(R.string.video)) },
+                                onClick = {
+                                    showAttachMenu = false
+                                    videoPicker.launch("video/*")
                                 }
                             )
                             DropdownMenuItem(
@@ -1241,13 +1438,12 @@ fun ChatScreen(
                                     if (epoch == null) {
                                         errorMessage = notReadyMessage(); needsNewKey = true
                                     } else {
-                                        runSend(t(R.string.send_failed), onSuccess = { messageText = "" }) {
-                                            val ciphertext = E2ee.encryptText(conversationId, epoch, textToSend)
-                                            ApiClient.service.sendMessage(
-                                                conversationId,
-                                                SendMessageRequest(body = "", encrypted = true, ciphertext = ciphertext, keyEpoch = epoch)
-                                            )
-                                        }
+                                        // The message shows at once and keeps sending if the chat is left.
+                                        val replyRef = replyingToMessage?.let { replyRefOf(it) }
+                                        ChatOutbox.send(context, conversationId, textToSend, replyRef)
+                                        messageText = ""
+                                        replyingToMessage = null
+                                        errorMessage = ""
                                     }
                                 }
                             }
@@ -1317,7 +1513,33 @@ fun ChatScreen(
                 groupPanel = null
                 showStyleSheet = true
             },
-            onDismiss = { groupPanel = null }
+            onDismiss = { groupPanel = null },
+            onRemove = { member ->
+                val userId = member.user?.id
+                if (userId != null) {
+                    scope.launch {
+                        try {
+                            val response = ApiClient.account.removeGroupMember(conversationId, RemoveMemberRequest(userId))
+                            if (response.isSuccessful) {
+                                val updated = ApiClient.service.getConversation(conversationId).body()
+                                if (updated != null) conversationInfo = updated
+                                // The removed person must not read what comes next: start a new chat key.
+                                E2ee.startNewChatKey(conversationId)
+                                E2ee.rememberMembers(
+                                    conversationId,
+                                    (updated?.members ?: emptyList()).mapNotNull { it.user?.id }.toSet()
+                                )
+                            } else {
+                                errorMessage = serverReason(response.errorBody(), t(R.string.remove_member_failed))
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            errorMessage = t(R.string.remove_member_failed)
+                        }
+                    }
+                }
+            }
         )
         GroupPanel.ADD_MEMBERS -> AddMembersDialog(
             conversationId = conversationId,
@@ -1406,7 +1628,7 @@ private fun keepMyVotes(previous: ChatPoll?, fresh: ChatPoll): ChatPoll =
 
 /** The text a chat search looks through: the opened text for encrypted messages, the body otherwise. */
 private fun messageSearchText(message: MessageItem): String =
-    if (message.encrypted) message.decrypted?.text.orEmpty() else message.body
+    message.body
 
 /** The search box that replaces the chat title while searching. */
 @Composable
@@ -1559,10 +1781,56 @@ private fun MessageBubble(
     onToggleStar: () -> Unit = {}
 ) {
     var showMenu by remember { mutableStateOf(false) }
+    // A photo opened full screen (tap the bubble; long-press still opens the message menu).
+    var viewingPhoto by remember { mutableStateOf(false) }
+    var viewingVideo by remember { mutableStateOf(false) }
     val sealed = message.decrypted
+    // Swipe right to reply (WhatsApp-style): the row follows the finger, and past the threshold it replies.
+    var swipeX by remember(message.id) { mutableFloatStateOf(0f) }
+    // Inline translation: shows the translation with a "Show original" toggle.
+    val translateScope = rememberCoroutineScope()
+    val context = LocalContext.current
+    var translated by remember(message.id) { mutableStateOf<String?>(null) }
+    var translating by remember(message.id) { mutableStateOf(false) }
+    var showOriginal by remember(message.id) { mutableStateOf(false) }
+    val shownBody = if (translated != null && !showOriginal) translated.orEmpty() else message.body
+    val replyThreshold = with(LocalDensity.current) { 64.dp.toPx() }
+    val swipeEnabled = !selectionMode && !message.isDeleted
     Box {
+        if (swipeX > 2f) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.Reply,
+                contentDescription = t(R.string.reply),
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = 12.dp)
+                    .alpha((swipeX / replyThreshold).coerceIn(0f, 1f))
+            )
+        }
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .offset { IntOffset(swipeX.roundToInt(), 0) }
+                .then(
+                    if (swipeEnabled) {
+                        Modifier.pointerInput(message.id) {
+                            detectHorizontalDragGestures(
+                                onDragEnd = {
+                                    if (swipeX >= replyThreshold) onReply(message)
+                                    swipeX = 0f
+                                },
+                                onDragCancel = { swipeX = 0f },
+                                onHorizontalDrag = { change, amount ->
+                                    change.consume()
+                                    swipeX = (swipeX + amount).coerceIn(0f, replyThreshold * 1.3f)
+                                }
+                            )
+                        }
+                    } else {
+                        Modifier
+                    }
+                ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start
         ) {
@@ -1584,6 +1852,8 @@ private fun MessageBubble(
                         onLongClick = { if (selectionMode) onToggleSelect() else showMenu = true }
                     )
             ) {
+              Column {
+                if (!message.isDeleted) sealed?.replyTo?.let { ReplyQuote(it) }
                 Row(
                     modifier = Modifier.padding(12.dp),
                     verticalAlignment = Alignment.Bottom
@@ -1594,7 +1864,10 @@ private fun MessageBubble(
                             modifier = Modifier.weight(1f, fill = false)
                         )
                         sealed != null && sealed.type == "photo" -> Column {
-                            EncryptedPhotoBubble(absoluteMediaUrl(message.mediaUrl), sealed.key)
+                            Box(modifier = Modifier.clickable { if (selectionMode) onToggleSelect() else viewingPhoto = true }) {
+                                EncryptedPhotoBubble(absoluteMediaUrl(message.mediaUrl), sealed.key)
+                            }
+                            if (viewingPhoto) FullPhotoDialog(absoluteMediaUrl(message.mediaUrl), sealed.key) { viewingPhoto = false }
                             if (sealed.text.isNotBlank()) Text(text = sealed.text)
                         }
                         sealed != null && sealed.type == "voice" -> EncryptedVoiceBubble(
@@ -1610,8 +1883,23 @@ private fun MessageBubble(
                         )
                         sealed != null && sealed.type == "location" -> LocationBubble(sealed.latitude, sealed.longitude)
                         sealed != null && sealed.type == "event" && sealed.event != null -> EventBubble(sealed.event)
+                        // Encrypted video: no still frame (the server only holds ciphertext), so a dark square.
+                        sealed != null && sealed.type == "video" -> Column {
+                            VideoBubble(thumbUrl = null) { if (selectionMode) onToggleSelect() else viewingVideo = true }
+                            if (viewingVideo) VideoPlayerDialog(absoluteMediaUrl(message.mediaUrl), sealed.key) { viewingVideo = false }
+                            if (sealed.text.isNotBlank()) Text(text = sealed.text)
+                        }
+                        message.kind == "video" -> Column {
+                            VideoBubble(thumbUrl = absoluteMediaUrl(message.thumbUrl)) { if (selectionMode) onToggleSelect() else viewingVideo = true }
+                            if (viewingVideo) VideoPlayerDialog(absoluteMediaUrl(message.mediaUrl), null) { viewingVideo = false }
+                            if (message.body.isNotBlank()) Text(text = message.body)
+                        }
                         message.kind == "photo" -> Column {
-                            PhotoBubble(absoluteMediaUrl(message.mediaUrl))
+                            // The server's smaller preview when it has one; the full picture opens on tap.
+                            Box(modifier = Modifier.clickable { if (selectionMode) onToggleSelect() else viewingPhoto = true }) {
+                                PhotoBubble(absoluteMediaUrl(message.thumbUrl ?: message.mediaUrl))
+                            }
+                            if (viewingPhoto) FullPhotoDialog(absoluteMediaUrl(message.mediaUrl), null) { viewingPhoto = false }
                             if (message.body.isNotBlank()) {
                                 Text(text = message.body)
                             }
@@ -1638,7 +1926,10 @@ private fun MessageBubble(
                             onOption = onPollOption
                         )
                         else -> Text(
-                            text = message.body,
+                            text = mentionAnnotated(
+                                shownBody,
+                                if (isMine) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.primary
+                            ),
                             modifier = Modifier.weight(1f, fill = false)
                         )
                     }
@@ -1651,11 +1942,48 @@ private fun MessageBubble(
                             text = if (delivered) "✓✓" else "✓",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (read) ReadTickColor else MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f),
+                            color = if (read) readTickColor else MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f),
                             modifier = Modifier.align(Alignment.Bottom)
                         )
                     }
                 }
+                if (translating) {
+                    Row(
+                        modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 2.dp)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(t(R.string.translating), fontSize = 11.sp)
+                    }
+                }
+                if (translated != null) {
+                    Row(
+                        modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(t(R.string.translated_tag), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (showOriginal) t(R.string.translate_show_translation) else t(R.string.translate_show_original),
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.clickable { showOriginal = !showOriginal }
+                        )
+                    }
+                }
+                // A web link in a text message gets a preview card (fetched on this phone).
+                if (!message.isDeleted && message.kind == "text") {
+                    firstLinkIn(message.body)?.let { link ->
+                        Column(modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 10.dp)) {
+                            LinkPreviewCard(
+                                url = link,
+                                contentColor = if (isMine) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+              }
             }
         }
         // Reaction chips sit on the bottom edge of the bubble, as in WhatsApp.
@@ -1720,6 +2048,30 @@ private fun MessageBubble(
                     }
                 )
             }
+            if (message.kind == "text" && !message.isDeleted && message.body.isNotBlank()) {
+                DropdownMenuItem(
+                    text = { Text(if (translated != null) t(R.string.translate_again) else t(R.string.translate_action)) },
+                    onClick = {
+                        showMenu = false
+                        if (!translating) {
+                            translating = true
+                            translateScope.launch {
+                                when (val result = MessageTranslator.translate(message.body)) {
+                                    is MessageTranslator.Result.Done -> {
+                                        translated = result.text
+                                        showOriginal = false
+                                    }
+                                    MessageTranslator.Result.Unsupported ->
+                                        android.widget.Toast.makeText(context, t(R.string.translate_unsupported), android.widget.Toast.LENGTH_SHORT).show()
+                                    MessageTranslator.Result.Failed ->
+                                        android.widget.Toast.makeText(context, t(R.string.translate_failed), android.widget.Toast.LENGTH_LONG).show()
+                                }
+                                translating = false
+                            }
+                        }
+                    }
+                )
+            }
             DropdownMenuItem(
                 text = { Text(t(R.string.copy_text)) },
                 onClick = {
@@ -1760,22 +2112,128 @@ private fun MessageBubble(
 }
 
 /** Marks the conversation read on the server. Best-effort: failures are logged, never shown. */
-/** Turns an encrypted message into readable text on this phone. Other messages are returned as they are. */
+/**
+ * Turns an encrypted message into readable text on this phone. Other messages are returned as they are.
+ * A message whose sealed sender isn't the sender the server reports is replaced by a warning.
+ */
 private fun revealMessage(conversationId: Int, message: MessageItem): MessageItem {
     if (!message.encrypted) return message
-    val unreadable = "🔒 Can't open this message on this phone"
+    val unreadable = t(R.string.message_unreadable_here)
     val epoch = message.keyEpoch ?: return message.copy(body = unreadable)
-    // Plain text messages are sealed directly. Everything else carries a structured payload.
     if (message.kind == "text") {
-        return message.copy(body = E2ee.decryptText(conversationId, epoch, message.ciphertext) ?: unreadable)
+        val (text, payload) = E2ee.openText(conversationId, epoch, message.ciphertext)
+            ?: return message.copy(body = unreadable)
+        if (payload != null && !senderMatches(payload, message)) {
+            return message.copy(body = t(R.string.message_sender_mismatch))
+        }
+        return message.copy(body = text, decrypted = payload)
     }
+    // Everything else carries a structured payload.
     val payload = E2ee.openPayload(conversationId, epoch, message.ciphertext)
         ?: return message.copy(body = unreadable)
+    if (!senderMatches(payload, message)) return message.copy(body = t(R.string.message_sender_mismatch))
     return message.copy(body = payload.text, decrypted = payload)
 }
 
+/** Messages sealed before sender binding have no sender id; newer ones must match the server's sender. */
+internal fun senderMatches(payload: SealedPayload, message: MessageItem): Boolean =
+    payload.senderId == 0 || payload.senderId == message.sender
+
+/**
+ * Hides replayed messages: a sealed message id seen earlier in the chat means the server sent the
+ * same encrypted message twice. The first copy stays.
+ */
+internal fun withoutReplays(list: List<MessageItem>): List<MessageItem> {
+    val seen = HashSet<String>()
+    return list.filter { message ->
+        val mid = message.decrypted?.mid.orEmpty()
+        mid.isEmpty() || seen.add(mid)
+    }
+}
+
+/** A short text for what a message is, for reply previews. */
+private fun replyPreviewOf(message: MessageItem): String {
+    val sealed = message.decrypted
+    val type = sealed?.type ?: message.kind
+    return when (type) {
+        "photo" -> sealed?.text?.takeIf { it.isNotBlank() } ?: t(R.string.media_photo)
+        "voice" -> t(R.string.media_voice)
+        "video" -> t(R.string.media_video)
+        "file" -> sealed?.name?.takeIf { it.isNotBlank() } ?: message.fileName ?: t(R.string.media_file)
+        else -> message.body
+    }
+}
+
+private fun replyRefOf(message: MessageItem): ReplyRef = ReplyRef(
+    id = message.id,
+    sender = message.senderDisplayName?.takeIf { it.isNotBlank() } ?: message.senderUsername.orEmpty(),
+    preview = replyPreviewOf(message).take(160)
+)
+
+/** A text message still on its way: a clock while sending, a retry hint when it failed. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun PendingBubble(pending: ChatOutbox.PendingText, onRetry: () -> Unit, onDiscard: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.End
+    ) {
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+            modifier = Modifier
+                .padding(vertical = 4.dp)
+                .widthIn(max = 280.dp)
+                .combinedClickable(
+                    onClick = { if (pending.failed) onRetry() },
+                    onLongClick = { if (pending.failed) onDiscard() }
+                )
+        ) {
+            Column {
+                pending.replyTo?.let { ReplyQuote(it) }
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Text(text = pending.text)
+                    Text(
+                        text = if (pending.failed) t(R.string.message_failed_tap) else t(R.string.message_sending),
+                        fontSize = 11.sp,
+                        color = if (pending.failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** The quoted message at the top of a reply. */
+@Composable
+private fun ReplyQuote(reply: ReplyRef) {
+    Column(
+        modifier = Modifier
+            .padding(start = 8.dp, end = 8.dp, top = 8.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f))
+            .padding(horizontal = 8.dp, vertical = 6.dp)
+    ) {
+        Text(
+            text = reply.sender,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.primary,
+            maxLines = 1
+        )
+        Text(
+            text = reply.preview,
+            fontSize = 13.sp,
+            maxLines = 2,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+        )
+    }
+}
+
 /** Blue used for the "read" double tick, as in WhatsApp. */
-private val ReadTickColor = Color(0xFF34B7F1)
+/** Two blue ticks were WhatsApp's; the brand uses a deep purple (light mode) that stays
+ *  readable on the light "my" bubble, and a soft lilac on the dark one. */
+private val readTickColor: Color @Composable get() = if (appIsDark()) DarkReadTick else LightReadTick
 
 /** Shown at the top of every chat, like WhatsApp's notice that messages are end-to-end encrypted. */
 @Composable

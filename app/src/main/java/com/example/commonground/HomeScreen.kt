@@ -1,5 +1,8 @@
 package com.example.commonground
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.saveable.rememberSaveable
+
 import com.example.commonground.calls.CallManager
 import androidx.compose.material.icons.filled.Videocam
 import java.time.Instant
@@ -75,7 +78,9 @@ fun HomeScreen(
     var error by remember { mutableStateOf("") }
     var search by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf("All") }
-    var selectedTab by remember { mutableStateOf("Chats") }
+    var selectedTab by rememberSaveable { mutableStateOf("Chats") }
+    // Back on another tab returns to Chats first; Back on Chats leaves the app as usual.
+    BackHandler(enabled = selectedTab != "Chats") { selectedTab = "Chats" }
     var statusAddRequest by remember { mutableIntStateOf(0) }
     var statusTextRequest by remember { mutableIntStateOf(0) }
     var statusPrivacyRequest by remember { mutableIntStateOf(0) }
@@ -101,6 +106,30 @@ fun HomeScreen(
     val homeContext = LocalContext.current
     var messagesTool by remember { mutableStateOf<MessagesTool?>(null) }
     var showNewCall by remember { mutableStateOf(false) }
+    var showJoinGroup by remember { mutableStateOf(false) }
+    var showScanQr by remember { mutableStateOf(false) }
+    if (showScanQr) {
+        ScanQrDialog(
+            onOpenChat = { id, title ->
+                showScanQr = false
+                onOpenConversation(id, title)
+            },
+            onJoined = { id ->
+                showScanQr = false
+                onOpenConversation(id, "")
+            },
+            onDismiss = { showScanQr = false }
+        )
+    }
+    if (showJoinGroup) {
+        JoinGroupDialog(
+            onJoined = { id ->
+                showJoinGroup = false
+                onOpenConversation(id, "")
+            },
+            onDismiss = { showJoinGroup = false }
+        )
+    }
 
     suspend fun loadConversations(query: String = "") {
         isLoading = true
@@ -110,7 +139,18 @@ fun HomeScreen(
             val response = ApiClient.service.getConversations(query.trim().ifEmpty { null })
 
             if (response.isSuccessful) {
-                conversations = response.body()?.results ?: emptyList()
+                // The server pages the list; follow every page so older chats appear too.
+                val all = response.body()?.results.orEmpty().toMutableList()
+                var next = response.body()?.next
+                var pages = 1
+                while (!next.isNullOrBlank() && pages < com.example.commonground.data.remote.MAX_LIST_PAGES) {
+                    val more = ApiClient.paging.conversationsPage(next)
+                    if (!more.isSuccessful) break
+                    all += more.body()?.results.orEmpty()
+                    next = more.body()?.next
+                    pages++
+                }
+                conversations = all.distinctBy { it.id }
             } else {
                 error = when (response.code()) {
                     401 -> t(R.string.session_expired)
@@ -345,6 +385,8 @@ fun HomeScreen(
                         MessagesOverflowMenu(onSelect = { action ->
                                     when (action) {
                                         MessagesMenuAction.NEW_GROUP -> messagesTool = MessagesTool.NEW_GROUP
+                                        MessagesMenuAction.JOIN_GROUP -> showJoinGroup = true
+                                        MessagesMenuAction.SCAN_QR -> showScanQr = true
                                         MessagesMenuAction.BROADCAST -> messagesTool = MessagesTool.BROADCAST
                                         MessagesMenuAction.LINKED_DEVICES -> messagesTool = MessagesTool.LINKED_DEVICES
                                         MessagesMenuAction.STARRED -> messagesTool = MessagesTool.STARRED

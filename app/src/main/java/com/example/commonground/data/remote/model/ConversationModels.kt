@@ -242,7 +242,9 @@ data class ChatSocketEvent(
     val userId: Int? = null,
     /** "typing": true while the person is typing, false when they stop. */
     @SerializedName("is_typing")
-    val isTyping: Boolean? = null
+    val isTyping: Boolean? = null,
+    /** "message.reactions": the new counts. The socket does not say which emoji this viewer chose. */
+    val reactions: MessageReactions? = null
 )
 
 data class MarkReadResponse(

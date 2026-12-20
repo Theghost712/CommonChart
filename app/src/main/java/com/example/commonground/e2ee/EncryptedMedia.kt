@@ -39,6 +39,11 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.RequestBody
+import okio.Buffer
+import okio.BufferedSink
+import okio.ForwardingSink
+import okio.buffer
 import retrofit2.Response
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -199,13 +204,16 @@ suspend fun uploadEncryptedMedia(
     kind: String,
     sealedDetails: String,
     keyEpoch: Int,
-    blob: ByteArray
+    blob: ByteArray,
+    /** Called with 0..1 as the file goes up, for a progress bar. */
+    onProgress: ((Float) -> Unit)? = null
 ): Response<MessageItem> {
     val text = "text/plain".toMediaType()
+    val raw = blob.toRequestBody("application/octet-stream".toMediaType())
     val file = MultipartBody.Part.createFormData(
         name = "file",
         filename = "blob.bin",
-        body = blob.toRequestBody("application/octet-stream".toMediaType())
+        body = if (onProgress != null) ProgressRequestBody(raw, onProgress) else raw
     )
     return ApiClient.service.uploadEncryptedChatMedia(
         conversationId = conversationId,
@@ -249,5 +257,29 @@ fun EncryptedVoiceBubble(url: String?, keyB64: String, durationMs: Int?) {
         Text(t(R.string.loading_voice))
     } else {
         com.example.commonground.VoiceBubble(url = path, durationMs = durationMs)
+    }
+}
+
+/** Wraps a request body and reports how much of it has been written, as a fraction. */
+internal class ProgressRequestBody(
+    private val delegate: RequestBody,
+    private val onProgress: (Float) -> Unit
+) : RequestBody() {
+    override fun contentType() = delegate.contentType()
+
+    override fun contentLength(): Long = delegate.contentLength()
+
+    override fun writeTo(sink: BufferedSink) {
+        val total = contentLength().coerceAtLeast(1L)
+        var written = 0L
+        val counting = object : ForwardingSink(sink) {
+            override fun write(source: Buffer, byteCount: Long) {
+                super.write(source, byteCount)
+                written += byteCount
+                onProgress((written.toFloat() / total).coerceIn(0f, 1f))
+            }
+        }.buffer()
+        delegate.writeTo(counting)
+        counting.flush()
     }
 }

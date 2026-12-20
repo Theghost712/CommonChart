@@ -32,6 +32,10 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalContext
+import com.example.commonground.core.ImageCache
+import com.example.commonground.data.local.DataSaverStore
+import com.example.commonground.i18n.Strings.t
 import com.example.commonground.core.network.ApiClient
 import com.example.commonground.data.remote.model.MessageItem
 import kotlinx.coroutines.CancellationException
@@ -128,15 +132,19 @@ class VoiceRecorder(private val context: Context) {
     }
 }
 
-/** Downloads and decodes a photo. Null on any failure. */
+/**
+ * Gets a photo: from the image cache when it was downloaded before, otherwise from the server
+ * (then cached). Large photos are scaled down while decoding. Null on any failure.
+ */
 internal fun downloadImage(url: String): ImageBitmap? = try {
-    ApiClient.httpClient.newCall(Request.Builder().url(url).build()).execute().use { response ->
-        if (!response.isSuccessful) {
-            null
-        } else {
-            response.body?.byteStream()?.use { BitmapFactory.decodeStream(it)?.asImageBitmap() }
+    ImageCache.get(url)?.asImageBitmap()
+        ?: ApiClient.httpClient.newCall(Request.Builder().url(url).build()).execute().use { response ->
+            if (!response.isSuccessful) {
+                null
+            } else {
+                response.body?.bytes()?.let { ImageCache.put(url, it) }?.asImageBitmap()
+            }
         }
-    }
 } catch (e: CancellationException) {
     throw e
 } catch (e: Exception) {
@@ -152,12 +160,16 @@ fun rememberRemoteImage(url: String?): ImageBitmap? {
     return image
 }
 
-/** A photo in the chat. Shows a placeholder while it loads. */
+/** A photo in the chat. Loads by itself, unless data saver is on and we're on mobile data. */
 @Composable
 fun PhotoBubble(url: String?) {
-    val image = rememberRemoteImage(url)
-    if (image != null) {
-        Image(
+    val context = LocalContext.current
+    // Decide once per photo whether to auto-load: data saver only holds back on mobile data.
+    val autoLoad = remember(url) { !(DataSaverStore.enabled(context) && isMeteredNetwork(context)) }
+    var wantLoad by remember(url) { mutableStateOf(autoLoad) }
+    val image = rememberRemoteImage(if (wantLoad) url else null)
+    when {
+        image != null -> Image(
             bitmap = image,
             contentDescription = "Photo",
             contentScale = ContentScale.Fit,
@@ -165,14 +177,32 @@ fun PhotoBubble(url: String?) {
                 .widthIn(max = 240.dp)
                 .heightIn(max = 320.dp)
         )
-    } else {
-        Box(
+
+        !wantLoad -> Box(
+            modifier = Modifier
+                .size(200.dp)
+                .clickable { wantLoad = true },
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = t(R.string.tap_to_load_photo),
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+
+        else -> Box(
             modifier = Modifier.size(200.dp),
             contentAlignment = Alignment.Center
         ) {
             CircularProgressIndicator()
         }
     }
+}
+
+/** True when the current network bills by the megabyte (mobile data, a metered hotspot). */
+private fun isMeteredNetwork(context: Context): Boolean {
+    val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+    return cm?.isActiveNetworkMetered ?: false
 }
 
 private const val WAVE_BARS = 28

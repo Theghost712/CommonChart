@@ -31,6 +31,15 @@ import kotlinx.coroutines.CancellationException
 fun ContactCardDialog(conversationId: Int, fallbackName: String, onDismiss: () -> Unit) {
     var card by remember { mutableStateOf<ContactCard?>(null) }
     var failed by remember { mutableStateOf(false) }
+    var showSafetyCode by remember { mutableStateOf(false) }
+
+    if (showSafetyCode) {
+        com.example.commonground.e2ee.SafetyCodeDialog(
+            conversationId = conversationId,
+            name = card?.displayName?.ifBlank { null } ?: fallbackName,
+            onDismiss = { showSafetyCode = false }
+        )
+    }
 
     LaunchedEffect(conversationId) {
         try {
@@ -59,11 +68,13 @@ fun ContactCardDialog(conversationId: Int, fallbackName: String, onDismiss: () -
                     } else {
                         info.groupsInCommon.forEach { group ->
                             Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text(group.title.ifBlank { "Group" }, fontSize = 15.sp)
+                                Text(group.title.ifBlank { t(R.string.group) }, fontSize = 15.sp)
                             }
                         }
                     }
                 } ?: Text(if (failed) t(R.string.contact_failed) else t(R.string.loading), fontSize = 13.sp)
+                Spacer(Modifier.height(10.dp))
+                TextButton(onClick = { showSafetyCode = true }) { Text(t(R.string.verify_security_code)) }
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text(t(R.string.close)) } }

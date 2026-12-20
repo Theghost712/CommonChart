@@ -85,7 +85,7 @@ internal val STATUS_REACTIONS = listOf("❤️", "😂", "😮", "😢", "👏",
 
 private val FeatureInk = Color(0xFF111B21)
 private val FeatureMuted = Color(0xFF667781)
-private val FeatureGreen = Color(0xFF25D366)
+private val FeatureGreen = Color(0xFF6554D9)
 
 /** A status audio clip with play and pause. [onDark] draws it in white for the viewer. */
 @Composable
