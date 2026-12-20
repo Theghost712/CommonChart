@@ -2036,14 +2036,14 @@ private fun revealMessage(conversationId: Int, message: MessageItem): MessageIte
 }
 
 /** Messages sealed before sender binding have no sender id; newer ones must match the server's sender. */
-private fun senderMatches(payload: SealedPayload, message: MessageItem): Boolean =
+internal fun senderMatches(payload: SealedPayload, message: MessageItem): Boolean =
     payload.senderId == 0 || payload.senderId == message.sender
 
 /**
  * Hides replayed messages: a sealed message id seen earlier in the chat means the server sent the
  * same encrypted message twice. The first copy stays.
  */
-private fun withoutReplays(list: List<MessageItem>): List<MessageItem> {
+internal fun withoutReplays(list: List<MessageItem>): List<MessageItem> {
     val seen = HashSet<String>()
     return list.filter { message ->
         val mid = message.decrypted?.mid.orEmpty()
