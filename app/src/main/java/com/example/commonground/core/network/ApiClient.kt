@@ -1,6 +1,7 @@
 
 package com.example.commonground.core.network
 
+import com.example.commonground.BuildConfig
 import com.example.commonground.data.auth.CookieManager
 import com.example.commonground.data.auth.SessionManager
 import com.example.commonground.data.remote.ApiService
@@ -11,10 +12,13 @@ import java.util.concurrent.TimeUnit
 
 object ApiClient {
 
-    private const val BASE_URL = "http://192.168.100.26:8000/"
+    private val BASE_URL: String = BuildConfig.BASE_URL.let { if (it.endsWith("/")) it else "$it/" }
 
-    /** WebSocket root, e.g. ws://192.168.100.26:8000/ws/ (https becomes wss). */
-    const val WS_BASE_URL = "ws://192.168.100.26:8000/ws/"
+    /** WebSocket root, e.g. wss://api.example.com/ws/ (derived from BASE_URL). */
+    val WS_BASE_URL: String = BASE_URL
+        .replaceFirst(Regex("^https://", RegexOption.IGNORE_CASE), "wss://")
+        .replaceFirst(Regex("^http://", RegexOption.IGNORE_CASE), "ws://")
+        .trimEnd('/') + "/ws/"
 
     /**
      * Origin sent with WebSocket requests. The backend's Origin check rejects connections

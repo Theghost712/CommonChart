@@ -17,6 +17,12 @@ android {
         versionName = "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        // Remote/local backend base URL. Override per build with:
+        // ./gradlew assembleDebug -PBACKEND_URL=https://your-backend.example.com
+        val backendUrl = (project.findProperty("BACKEND_URL") as String?)?.trimEnd('/')
+            ?: "http://192.168.100.26:8000"
+        buildConfigField("String", "BASE_URL", "\"$backendUrl\"")
     }
 
     buildTypes {
@@ -34,6 +40,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 
