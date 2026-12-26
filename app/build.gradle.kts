@@ -27,6 +27,9 @@ android {
 
     buildTypes {
         release {
+            // Signed with the debug key so the APK is installable without a release keystore.
+            // Replace with a real release signingConfig before publishing.
+            signingConfig = signingConfigs.getByName("debug")
             optimization {
                 enable = true
                 packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
